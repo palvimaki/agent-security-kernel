@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.pyo
+*.olean
+*.db
+*.db.owner
+*.db-journal
+*.db-wal
+*.db-shm
+.DS_Store

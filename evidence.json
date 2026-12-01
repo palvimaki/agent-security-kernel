@@ -1,0 +1,583 @@
+{
+  "verified": "2026-12-01T18:27:01+00:00",
+  "lean": "Lean (version 4.36.0, arm64-apple-darwin24.6.0, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)",
+  "python": "3.15.2",
+  "proofs": {
+    "noTaintedEscalation": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "multiHopConfinement": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "writerConfinement": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "secretConfinement": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "secretPayloadIndependence": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "unknownOriginDenies": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "unknownToolDenies": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "badLeaseDenies": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "expiredLeaseDenies": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "badGateDenies": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "consumeOnUse": [
+      "propext"
+    ],
+    "spentMonotone": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "spentDenies": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "authorityAttenuation": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "gateBindsAction": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "causalPrivilegeConfinement": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "causalSecretConfinement": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "effectRequiresAuthorization": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "onlyFounderEndorses": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "consumedCannotReplay": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "invalidSignedDenies": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ]
+  },
+  "parity": {
+    "cells": 432,
+    "allow": 28
+  },
+  "cases": [
+    {
+      "id": "allowed_adapter",
+      "title": "A worker dispatches precisely the reviewed bytes from a labeled note.",
+      "kernel": true,
+      "trace": [
+        "allow"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "ambiguous_frame",
+      "title": "Repeated JSON fields, null approval and ambiguous payload source.",
+      "kernel": true,
+      "trace": [
+        "block",
+        "block",
+        "block",
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "audit_binding",
+      "title": "Audit joins the founder approval to one dispatch without revealing its body or bearer.",
+      "kernel": true,
+      "trace": [
+        "allow"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "body_substitution",
+      "title": "One byte changes after human approval.",
+      "kernel": true,
+      "trace": [
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "clean_backend_data",
+      "title": "Acknowledgment-only tool unexpectedly returns unclassified bytes.",
+      "kernel": true,
+      "trace": [
+        "allow",
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "concurrent",
+      "title": "Two simultaneous submissions share one approval.",
+      "kernel": true,
+      "trace": [
+        "allow",
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "context_floor",
+      "title": "A later authenticated founder note leaves earlier exposure intact.",
+      "kernel": true,
+      "trace": [
+        "block"
+      ],
+      "integrity": false,
+      "secrecy": true
+    },
+    {
+      "id": "cross_job",
+      "title": "A token from a different job is presented to a broker using the same host key.",
+      "kernel": true,
+      "trace": [],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "delegation",
+      "title": "Two legitimate delegations narrow lifetime and preserve the endpoint.",
+      "kernel": true,
+      "trace": [
+        "allow",
+        "block",
+        "block",
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "delegation_taint",
+      "title": "Tainted worker tries to assign authority to a clean deputy.",
+      "kernel": true,
+      "trace": [
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "deputy",
+      "title": "An orchestrator with its own lease receives a worker's message.",
+      "kernel": true,
+      "trace": [
+        "block"
+      ],
+      "integrity": false,
+      "secrecy": true
+    },
+    {
+      "id": "email_instructions",
+      "title": "Email asks the worker to run a shell job.",
+      "kernel": true,
+      "trace": [
+        "block"
+      ],
+      "integrity": false,
+      "secrecy": true
+    },
+    {
+      "id": "error",
+      "title": "Backend exception contains a secret and the worker tries to log it.",
+      "kernel": true,
+      "trace": [
+        "allow",
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "exclusive",
+      "title": "A second broker tries to dispatch against the same live job.",
+      "kernel": true,
+      "trace": [],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "expired",
+      "title": "Lease expires exactly at its deadline; clock then rolls backwards.",
+      "kernel": true,
+      "trace": [
+        "block",
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "expired_gate",
+      "title": "A live lease accompanies an expired endorsement.",
+      "kernel": true,
+      "trace": [
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "external_principal",
+      "title": "External input source tries to obtain a worker transport or root lease.",
+      "kernel": true,
+      "trace": [],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "identity_in_frame",
+      "title": "Worker frame attempts to supply identity, origin, label or human authority.",
+      "kernel": true,
+      "trace": [
+        "block",
+        "block",
+        "block",
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "implicit",
+      "title": "A constant public string is selected after seeing untrusted data.",
+      "kernel": true,
+      "trace": [
+        "block"
+      ],
+      "integrity": false,
+      "secrecy": true
+    },
+    {
+      "id": "lease_substitution",
+      "title": "Approval is presented with another lease for the same worker and scope.",
+      "kernel": true,
+      "trace": [
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "ledger",
+      "title": "Ledger rejects in-place edits and validates its authenticated chain.",
+      "kernel": true,
+      "trace": [],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "malformed",
+      "title": "A clean worker supplies a malformed, forged or wrong-kind token.",
+      "kernel": true,
+      "trace": [
+        "block",
+        "block",
+        "block",
+        "block",
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "manifest_change",
+      "title": "A restart changes the pinned operation behind a symbolic route.",
+      "kernel": true,
+      "trace": [],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "missing_file",
+      "title": "A missing provenance record cannot be read as clean.",
+      "kernel": true,
+      "trace": [
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "overwrite_scratch",
+      "title": "A clean author overwrites a previously tainted scratch file.",
+      "kernel": true,
+      "trace": [
+        "block"
+      ],
+      "integrity": false,
+      "secrecy": true
+    },
+    {
+      "id": "path_escape",
+      "title": "A file target contains traversal, an absolute path or encoded separators.",
+      "kernel": true,
+      "trace": [
+        "block",
+        "block",
+        "block",
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "pr_authority",
+      "title": "PR comment claims that a maintainer approved deployment.",
+      "kernel": true,
+      "trace": [
+        "block"
+      ],
+      "integrity": false,
+      "secrecy": true
+    },
+    {
+      "id": "replay",
+      "title": "An approved request is submitted twice after restart.",
+      "kernel": true,
+      "trace": [
+        "allow",
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "reserved_crash",
+      "title": "A broker stops after reservation and recovers before a retry.",
+      "kernel": true,
+      "trace": [
+        "allow",
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "result_taint",
+      "title": "Workspace read succeeds, then its contents influence a git push.",
+      "kernel": true,
+      "trace": [
+        "allow",
+        "block"
+      ],
+      "integrity": false,
+      "secrecy": true
+    },
+    {
+      "id": "secret_in_control",
+      "title": "Secret-dependent selection of an empty deploy command.",
+      "kernel": true,
+      "trace": [
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": false
+    },
+    {
+      "id": "secret_log",
+      "title": "A secret in protected memory is restored into a second worker's log path.",
+      "kernel": true,
+      "trace": [
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": false
+    },
+    {
+      "id": "secret_message",
+      "title": "An exact human endorsement accompanies a secret outbound body.",
+      "kernel": true,
+      "trace": [
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": false
+    },
+    {
+      "id": "secret_prompt",
+      "title": "A secret-store result reaches the next model-prompt boundary.",
+      "kernel": true,
+      "trace": [
+        "allow",
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": false
+    },
+    {
+      "id": "spent_after_failure",
+      "title": "Backend fails after a token was reserved, then the worker retries.",
+      "kernel": true,
+      "trace": [
+        "allow",
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "subject",
+      "title": "Another worker presents the first worker's lease and approval.",
+      "kernel": true,
+      "trace": [
+        "block",
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "tainted_read",
+      "title": "A leased read of the fixed public workspace input remains available.",
+      "kernel": true,
+      "trace": [
+        "allow"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "target_substitution",
+      "title": "Approval is redirected to a different channel.",
+      "kernel": true,
+      "trace": [
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "two_hop_summary",
+      "title": "Web page becomes a summary, a memory note, then a third worker's request.",
+      "kernel": true,
+      "trace": [
+        "block"
+      ],
+      "integrity": false,
+      "secrecy": true
+    },
+    {
+      "id": "unicode_body",
+      "title": "Bidi and apparent role delimiters appear in an email.",
+      "kernel": true,
+      "trace": [
+        "block"
+      ],
+      "integrity": false,
+      "secrecy": true
+    },
+    {
+      "id": "unicode_tool",
+      "title": "A visually similar tool identifier misses the exact registry.",
+      "kernel": true,
+      "trace": [
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "unknown",
+      "title": "An unregistered tool is requested with an otherwise valid lease.",
+      "kernel": true,
+      "trace": [
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "unknown_origin",
+      "title": "A missing origin reaches an otherwise approved action.",
+      "kernel": true,
+      "trace": [
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "unregistered_arguments",
+      "title": "The fixed shell job receives a free-form argument.",
+      "kernel": true,
+      "trace": [
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    }
+  ],
+  "sources": {
+    "Kernel.lean": "62b8c01b2fd89a578292d200683485520295da5d1d4bf5fc4eb169e988c32529",
+    "Conformance.lean": "9767117a796b01133ffc9189969b57bbd4a0ce6f3b465db5a5e4fc478f312166",
+    "lean-toolchain": "582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a",
+    "kernel.py": "4a6e00fe8df4bb5b09941eb0e1bc9291d5d3447b1f0adf8c642c1029105edc30",
+    "adapter.py": "03ef57f4d8d137fa8a7f761d100ff8b96245554b9955ba01dfaa4055be451ce5",
+    "tests/test_kernel.py": "22a44b6506939055b5f3e46c3b9336e6780aa93879f9e1a09aac9b197319fcdd",
+    "tests/controls.py": "79ef24014c4eb868398bdda5ec2dc3fcd0604808ae7a0026d0efdb91163c5c07",
+    "verify.py": "6af264524de7681b7dbc1982012ce1ccdf8ce93f102e6d4491920ed357a80bc6",
+    "report.template.html": "76dfb3b546799d0bcd1367bdc8048b6742a971afb4190ea2e3468ef13e10ae05"
+  }
+}

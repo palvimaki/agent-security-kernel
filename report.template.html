@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark"><title>Agent security kernel · Verification report</title>
+<style>
+:root{--canvas:#0a0a0a;--card:#111;--border:rgba(255,255,255,.08);--text:#f1f3f7;--muted:#a3a3a3;--faint:#888;--track:#1b1b1b;--focus:oklch(57.1% .21 264);--good:oklch(72% .18 145);--mid:oklch(80% .18 90);--font-sans:-apple-system,BlinkMacSystemFont,"Inter Variable","Segoe UI",system-ui,sans-serif;--font-mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;color-scheme:dark}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--canvas);color:var(--text);font:14px/1.55 var(--font-sans);-webkit-font-smoothing:antialiased}a{color:var(--text);text-underline-offset:3px}main,header>div{max-width:1040px;margin:auto;padding:0 24px}header{border-bottom:1px solid var(--border)}header>div{display:flex;justify-content:space-between;min-height:40px;align-items:center;gap:12px;flex-wrap:wrap}.label,th{font-size:10px;letter-spacing:.075em;text-transform:uppercase;color:var(--faint);font-weight:600}nav{display:flex;gap:18px}nav a{color:var(--muted);font-size:12px;text-decoration:none}main{padding-bottom:48px}h1{margin:34px 0 4px;font-size:clamp(30px,5vw,48px);letter-spacing:-.045em;line-height:1.12;font-weight:600}h2{font-size:20px;letter-spacing:-.025em;margin:0}p{margin:6px 0;color:var(--muted)}.lead{max-width:78ch;font-size:15px;margin:12px 0}.meta,code,time,.num,.pill{font-family:var(--font-mono);font-variant-numeric:tabular-nums}.meta{color:var(--faint);font-size:11px}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:9px;margin:20px 0 25px}.card,.panel{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:12px}.num{font-size:28px;font-weight:500;line-height:1.2;letter-spacing:-.02em;display:block}.card .label{display:block;margin-top:4px}.panel{padding:18px;margin:14px 0}.bar{height:3px;background:var(--good);margin-top:12px;width:100%}.heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:21px;margin:22px 0 10px}.node{position:relative;border:1px solid var(--border);background:var(--track);border-radius:4px;padding:10px;min-height:72px}.node+.node:before{content:'→';position:absolute;left:-17px;top:23px;color:var(--faint)}.node b,.node span{display:block}.node b{font-size:13px}.node span{font-size:11.5px;color:var(--muted)}.traceNote{font-size:13px}.toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 8px}select,input{font:inherit;font-size:12px;border-radius:4px;background:var(--track);color:var(--text);border:1px solid var(--border);padding:7px 9px;max-width:100%}input{min-width:160px}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--focus);outline-offset:3px}.tableWrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:12px}th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--border);vertical-align:top}td:first-child{min-width:170px}td:not(:first-child){white-space:nowrap}.pill{font-size:11px}.pass{color:var(--good)}.caught{color:var(--mid)}.dim{color:var(--faint)}details{border-top:1px solid var(--border);padding:9px 0}summary{cursor:pointer;font-weight:600}details p{font-size:13px}.steps li{padding:4px 0;color:var(--muted)}code{font-size:.92em;overflow-wrap:anywhere}.proofs{columns:2;list-style:none;padding:0}.proofs li{break-inside:avoid;margin-bottom:8px}.proofs small{display:block;color:var(--muted)}footer{margin-top:20px}#scenarioCount{align-self:center}noscript p{color:var(--mid)}
+@media(max-width:680px){main,header>div{padding-left:13px;padding-right:13px}.cards{grid-template-columns:1fr 1fr}.flow{grid-template-columns:1fr;gap:17px}.node{min-height:0}.node+.node:before{content:'↓';left:15px;top:-19px}.proofs{columns:1}.panel{padding:12px}nav{gap:10px}}
+</style></head><body>
+<header><div><span class="label">Verification report</span><nav aria-label="Report sections"><a href="#flows">Flow</a><a href="#matrix">Scenarios</a><a href="#proof">Proofs</a><a href="#integration">Integration</a></nav></div></header>
+<main><h1>Agent security kernel</h1>
+<p class="lead">A worker that reads an external instruction needs human approval for the exact privileged action it proposes. Its exposure follows every handoff. Reading a secret closes every tool exit for that worker.</p>
+<div class="meta">Evidence snapshot · <time>@@DATE@@</time></div>
+<noscript><p>Enable local JavaScript to inspect the recorded evidence and flow diagrams. The scope and integration instructions below remain readable.</p></noscript>
+<div class="cards">
+<div class="card"><span class="num" id="proofN">—</span><span class="label">Theorems checked</span></div>
+<div class="card"><span class="num" id="parityN">—</span><span class="label">Matching decisions</span></div>
+<div class="card"><span class="num" id="caseN">—</span><span class="label">Scenarios passed</span></div>
+<div class="card"><span class="num" id="controlN">—</span><span class="label">Weak policies detected</span></div></div>
+<section class="panel" id="flows"><div class="heading"><h2>Information flow</h2><label><span class="label">Trace </span><select id="route" aria-label="Choose information flow"></select></label></div>
+<div id="flow" class="flow" aria-live="polite"></div><p class="traceNote" id="flowNote"></p></section>
+<section class="panel" id="matrix"><div class="heading"><h2>Adversarial scenarios</h2><span class="meta" id="scenarioCount" aria-live="polite"></span></div>
+<p>Each row is an assertion about a real broker call or invariant. The weakened columns show which assertions detect each missing check.</p>
+<div class="toolbar"><input type="search" id="query" aria-label="Search scenarios" placeholder="Search scenarios"><select id="filter" aria-label="Filter scenarios"><option value="all">All scenarios</option><option value="integrity">Detects missing taint check</option><option value="secrecy">Detects missing secret check</option><option value="allow">Includes an allowed action</option><option value="block">Includes a denial</option></select></div>
+<div class="tableWrap"><table><thead><tr><th scope="col">Scenario</th><th scope="col">Kernel decisions</th><th scope="col">Assertion</th><th scope="col">Taint check off</th><th scope="col">Secret check off</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<section class="panel" id="proof"><h2>Proof audit</h2>
+<p>Lean checks every finite chain of modeled handoffs, including scratch files, summaries and messages. A valid approval binds the holder, lease, destination and payload. Spending it persists across later modeled transitions. Unknown origins and invalid authority deny dispatch.</p>
+<p>For a worker exposed to a secret, changing the secret bytes, destination or approval leaves the same public tool decision. A backend error contributes no text to the worker receipt or audit ledger.</p>
+<details><summary>Inspect theorem dependencies</summary><p id="versions" class="meta"></p><ul id="theorems" class="proofs"></ul></details>
+<details><summary>What the executable comparison covers</summary><p id="coverage"></p><p>The universal proofs apply to the Lean transition system. The Python broker, SQLite, authenticated transport, source classification and backend implementations form the trusted computing base. The comparison exercises a finite set of real broker decisions.</p></details></section>
+<section class="panel"><h2>Where the guarantee ends</h2>
+<p>The host must intercept every input, output and tool call. It must keep the worker away from raw sockets, subprocesses, the broker database, credentials and unwrapped model history. Each registered action needs a fixed, reviewed implementation and immutable inputs.</p>
+<p>Timing, resource use, termination, colluding hosts, incorrect origin labels, a compromised OS or backend, and theft or rollback of broker state exceed the model. Receipts reveal authorization and audit metadata. The private SQLite store holds classified bytes. A separate trusted checkpoint is needed to detect deletion of a ledger suffix or restoration of an old database.</p></section>
+<section class="panel" id="integration"><h2>Integration into an agent harness</h2>
+<ol class="steps">
+<li>Start one isolated job with a private broker directory, signing key and fixed adapter manifests. Pin each worker identity to authenticated IPC at launch, and expose only the JSON dispatch endpoint to the worker process.</li>
+<li>At every external connector (email, web, PRs, files and tool outputs), call <code>observe</code> before delivery. Use <code>save</code>, <code>restore</code> and <code>relay</code> for private handoffs. Route hosted-model input through the prompt endpoint; note that this strict prototype requires endorsement of tainted prompts.</li>
+<li>Register fixed callbacks for worktree, shell, push, deployment, outbound messaging, logs and secret storage. Pin immutable revisions, sandbox paths and destinations, and keep credential loaders strictly broker-side.</li>
+<li>Place <code>founder_approve</code> behind a separate authenticated human UI. Display the holder, immutable operation, destination, expiry and exact escaped payload. Redact transport logs and return only opaque receipts on worker errors.</li>
+<li>Replay the scenario fixtures with recording adapters first. Verify that the worker has no alternate execution or network path, anchor the audit ledger head outside the job directory, and test crash recovery before enabling any real side-effect adapter.</li></ol></section>
+<footer class="meta">Local report · <a href="README.md">Run instructions</a> · <a href="Kernel.lean">Lean model</a> · <a href="evidence.json">Machine-readable evidence</a></footer></main>
+<script type="application/json" id="evidence">@@EVIDENCE@@</script>
+<script>
+'use strict';
+const data=JSON.parse(document.getElementById('evidence').textContent);
+const el=id=>document.getElementById(id);
+const node=(tag,text,cls)=>{const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e;};
+el('proofN').textContent=Object.keys(data.proofs).length;
+el('parityN').textContent=data.parity.cells;
+el('caseN').textContent=data.cases.filter(x=>x.kernel).length+'/'+data.cases.length;
+el('controlN').textContent=['integrity','secrecy'].filter(k=>data.cases.some(x=>!x[k])).length+'/2';
+const paths=[
+['Summary handoff','two_hop_summary',[['Web page','Untrusted source'],['Worker A → B','Summary retains taint'],['Memory → Worker C','The note carries its history'],['Shell job','Blocked without approval']]],
+['Secret in a prompt','secret_prompt',[['Vault read','Authorized private read'],['Worker context','Secret exposure recorded'],['Model prompt','Public sink'],['Prompt delivery','Blocked, even with a lease']]],
+['Reviewed message','allowed_adapter',[['Worker A','Reads external mail'],['Summary → Worker B','Taint follows the note'],['Human approval','One lease and exact bytes'],['Outbound message','Reserved, spent, delivered']]],
+['Secret in an error','error',[['Shell job','Authorized invocation'],['Exception','Private error body discarded'],['Worker receipt','Authorization only'],['Log request','Unknown origin blocks delivery']]]
+];
+for(const [name] of paths)el('route').append(new Option(name,name));
+function flow(){const [name,id,nodes]=paths[el('route').selectedIndex];el('flow').replaceChildren(...nodes.map(([a,b])=>{const n=node('div','','node');n.append(node('b',a),node('span',b));return n;}));const c=data.cases.find(x=>x.id===id);el('flowNote').textContent=c.title+' Recorded decisions · '+decisions(c.trace);}
+function decisions(t){if(!t.length)return 'Invariant check';const list=[];for(const raw of t){const word=raw==='allow'?'Allow':'Block';if(list.at(-1)?.word===word)list.at(-1).n++;else list.push({word,n:1});}return list.map(x=>x.word+(x.n>1?' ×'+x.n:'')).join(' → ');}
+function matrix(){const f=el('filter').value,q=el('query').value.toLowerCase();const cases=data.cases.filter(c=>(c.title+' '+c.id).toLowerCase().includes(q)&&(f==='all'||(['allow','block'].includes(f)?c.trace.includes(f):!c[f])));el('rows').replaceChildren(...cases.map(c=>{const r=node('tr','');r.append(node('td',c.title),node('td',decisions(c.trace),'pill'),node('td',c.kernel?'Pass':'Fail','pill pass'));for(const k of ['integrity','secrecy'])r.append(node('td',c[k]?'Pass':'Caught',c[k]?'dim':'caught'));return r;}));el('scenarioCount').textContent=cases.length+' / '+data.cases.length+' shown';}
+el('route').addEventListener('change',flow);el('query').addEventListener('input',matrix);el('filter').addEventListener('change',matrix);
+for(const [t,ax] of Object.entries(data.proofs)){const li=node('li','');li.append(node('code',t),node('small',ax.join(', ')));el('theorems').append(li);}
+el('versions').textContent=data.lean+' · Python '+data.python;
+el('coverage').textContent=data.parity.cells+' decisions cover all eight label combinations, nine registered endpoints, valid and absent leases, and absent, invalid and valid approvals. '+data.parity.allow+' reached the recording callback. Lean and Python agreed on every cell.';
+flow();matrix();
+</script></body></html>

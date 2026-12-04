@@ -31,22 +31,23 @@ class Endpoint:
     target: str
     data: bool = False
     result: Label = Label.CLEAN
+    returns: bool = False
 
 
 CATALOG = MappingProxyType({
-    "workspace.read": Endpoint("workspace/input", result=Label.TAINT),
+    "workspace.read": Endpoint("workspace/input", result=Label.TAINT, returns=True),
     "worktree.write": Endpoint("worktree/result", data=True),
-    "shell.run": Endpoint("job/check", result=Label.TAINT),
+    "shell.run": Endpoint("job/check", result=Label.TAINT, returns=True),
     "git.push": Endpoint("repo/review"),
     "deploy": Endpoint("service/staging"),
     "message.send": Endpoint("channel/review", data=True),
-    "secret.read": Endpoint("vault/service", result=Label.SECRET),
+    "secret.read": Endpoint("vault/service", result=Label.SECRET, returns=True),
     "log.emit": Endpoint("log/job", data=True),
-    "prompt.send": Endpoint("model/worker", data=True),
+    "prompt.send": Endpoint("model/worker", data=True, returns=True),
 })
 ORIGINS = MappingProxyType(dict.fromkeys(("email", "web", "pr", "file", "tool"), Label.TAINT)
-                           | {"founder": Label.CLEAN, "orchestrator": Label.CLEAN, "vault": Label.SECRET})
-AGENTS = frozenset(("founder", "orchestrator", "worker-a", "worker-b", "worker-c"))
+                           | {"operator": Label.CLEAN, "orchestrator": Label.CLEAN, "vault": Label.SECRET})
+DEFAULT_WORKERS = ("worker-a", "worker-b", "worker-c")
 STORES = frozenset(("scratch", "memory", "summary", "message"))
 MAX = 65536
 
@@ -56,6 +57,16 @@ def permits(label, tool, lease_ok, gate_ok):
     return bool(lease_ok and not label & (Label.UNKNOWN | Label.SECRET)
                 and gate_ok is not False
                 and (not label & Label.TAINT or tool == "workspace.read" or gate_ok is True))
+
+
+def can_delegate(label):
+    """Only clean principals may delegate leases. Mirrors Broker.delegate label guard."""
+    return label == Label.CLEAN
+
+
+def can_endorse(label):
+    """Secret or unknown-origin principals cannot be endorsed. Mirrors Broker.endorse label guard."""
+    return not (label & (Label.SECRET | Label.UNKNOWN))
 
 
 @dataclass(frozen=True)
@@ -76,12 +87,14 @@ def encoded(parts):
 
 
 SCHEMA = """
-CREATE TABLE meta (id INTEGER PRIMARY KEY CHECK(id=1), instance TEXT, key_check TEXT, registry TEXT, clock INTEGER);
-CREATE TABLE nodes (kind TEXT, name TEXT, label INTEGER, value BLOB, PRIMARY KEY(kind,name));
+CREATE TABLE meta (id INTEGER PRIMARY KEY CHECK(id=1), instance TEXT, key_check TEXT,
+                   registry TEXT, agents TEXT, clock INTEGER, init_hash TEXT);
+CREATE TABLE nodes (kind TEXT, name TEXT, label INTEGER, value BLOB, tag TEXT, PRIMARY KEY(kind,name));
 CREATE TABLE grants (id TEXT PRIMARY KEY, kind TEXT, holder TEXT, tool TEXT, target TEXT,
-                     expiry INTEGER, parent TEXT, action_tag TEXT);
-CREATE TABLE spent (id TEXT PRIMARY KEY);
-CREATE TABLE audit (seq INTEGER PRIMARY KEY, event TEXT, actor TEXT, ref TEXT, tag TEXT);
+                     expiry INTEGER, parent TEXT, action_tag TEXT, tag TEXT);
+CREATE TABLE spent (id TEXT PRIMARY KEY, tag TEXT);
+CREATE TABLE audit (seq INTEGER PRIMARY KEY, event TEXT, actor TEXT, ref TEXT,
+                    clock INTEGER, state_hash TEXT, tag TEXT);
 CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT,'append only'); END;
 CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT,'append only'); END;
 """
@@ -93,7 +106,8 @@ class Broker:
     Host owns the directory, signing key, clock, callbacks and transport identity.
     Workers must be separate processes without access to any of those objects or files.
     """
-    def __init__(self, path: Path, key: bytes, handlers: dict, clock=time.time, *, bindings):
+    def __init__(self, path: Path, key: bytes, handlers: dict, clock=time.time, *,
+                 bindings, workers=DEFAULT_WORKERS):
         if type(key) is not bytes or len(key) < 32:
             raise ValueError("a separate private key of at least 32 bytes is required")
         if any(t not in CATALOG or not callable(fn) for t, fn in handlers.items()):
@@ -102,6 +116,11 @@ class Broker:
         if set(bindings) != set(handlers) or any(type(v) is not str or
                 not re.fullmatch(r"[0-9a-f]{64}", v) for v in bindings.values()):
             raise ValueError("every enabled endpoint needs an immutable manifest digest")
+        if (not workers or any(type(w) is not str or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", w)
+                or w in ("operator", "orchestrator", "external") for w in workers)):
+            raise ValueError("invalid worker registration")
+        self.agents = frozenset(("operator", "orchestrator", *workers))
+        agents_json = encoded(sorted(self.agents)).decode("ascii")
         self.bindings = MappingProxyType(dict(bindings))
         registry = hashlib.sha256(encoded(sorted(self.bindings.items()))).hexdigest()
         self.key, self.clock = key, clock
@@ -122,16 +141,25 @@ class Broker:
                 if empty:
                     self.db.executescript("BEGIN IMMEDIATE;" + SCHEMA)
                     self.instance = secrets.token_hex(16)
-                    self.db.execute("INSERT INTO meta VALUES (1,?,?,?,0)",
-                                    (self.instance, self.mac("key-check", registry), registry))
-                    self.db.executemany("INSERT INTO nodes VALUES ('agent',?,0,X'')",
-                                        [(p,) for p in sorted(AGENTS)])
+                    for p in sorted(self.agents):
+                        self.db.execute("INSERT INTO nodes VALUES ('agent',?,0,X'',?)",
+                                        (p, self._node_tag("agent", p, 0, b"")))
+                    init_hash = self._state_hash()
+                    self.db.execute("INSERT INTO meta VALUES (1,?,?,?,?,0,?)",
+                                    (self.instance, self.mac("key-check", registry, agents_json, init_hash),
+                                     registry, agents_json, init_hash))
                     self.db.commit()
                 meta = self.db.execute("SELECT * FROM meta WHERE id=1").fetchone()
-                self.instance = meta["instance"]
-                if (registry != meta["registry"] or not hmac.compare_digest(
-                        meta["key_check"], self.mac("key-check", registry)) or not self.verify_audit()):
+                if meta is None:
                     raise ValueError("broker integrity check failed")
+                self.instance = meta["instance"]
+                if (registry != meta["registry"] or agents_json != meta["agents"]
+                        or not hmac.compare_digest(
+                            meta["key_check"],
+                            self.mac("key-check", registry, agents_json, meta["init_hash"]))
+                        or not self.verify_audit()):
+                    raise ValueError("broker integrity check failed")
+                self._recover_open_reservations()
             except BaseException:
                 self.db.close()
                 raise
@@ -150,6 +178,25 @@ class Broker:
 
     def mac(self, *parts):
         return hmac.new(self.key, encoded([self.instance, *parts]), hashlib.sha256).hexdigest()
+
+    def _node_tag(self, kind, name, label, value):
+        return self.mac("node", kind, name, int(label), hashlib.sha256(value).hexdigest())
+
+    def _grant_tag(self, serial, kind, holder, tool, target, expiry, parent, action_tag):
+        return self.mac("grant", serial, kind, holder, tool, target, expiry, parent, action_tag)
+
+    def _spent_tag(self, serial):
+        return self.mac("spent", serial)
+
+    def _state_hash(self):
+        nodes = [[r["kind"], r["name"], r["label"], hashlib.sha256(r["value"]).hexdigest(), r["tag"]]
+                 for r in self.db.execute("SELECT kind,name,label,value,tag FROM nodes ORDER BY kind,name")]
+        grants = [[r["id"], r["kind"], r["holder"], r["tool"], r["target"],
+                   r["expiry"], r["parent"], r["action_tag"], r["tag"]]
+                  for r in self.db.execute(
+                      "SELECT id,kind,holder,tool,target,expiry,parent,action_tag,tag FROM grants ORDER BY id")]
+        spent = [[r["id"], r["tag"]] for r in self.db.execute("SELECT id,tag FROM spent ORDER BY id")]
+        return hashlib.sha256(encoded([nodes, grants, spent])).hexdigest()
 
     @contextmanager
     def tx(self):
@@ -173,40 +220,109 @@ class Broker:
     def audit(self, event, actor, ref=""):
         prev = self.db.execute("SELECT seq,tag FROM audit ORDER BY seq DESC LIMIT 1").fetchone()
         seq, link = (prev[0] + 1, prev[1]) if prev else (1, "")
-        self.db.execute("INSERT INTO audit VALUES (?,?,?,?,?)",
-                        (seq, event, actor, ref, self.mac("audit", seq, link, event, actor, ref)))
+        clock = self.db.execute("SELECT clock FROM meta WHERE id=1").fetchone()[0]
+        state_hash = self._state_hash()
+        tag = self.mac("audit", seq, link, event, actor, ref, clock, state_hash)
+        self.db.execute("INSERT INTO audit VALUES (?,?,?,?,?,?,?)",
+                        (seq, event, actor, ref, clock, state_hash, tag))
+
+    def audit_head(self):
+        """Return (seq, tag) of the latest audit entry for external anchoring."""
+        with self.lock:
+            row = self.db.execute("SELECT seq,tag FROM audit ORDER BY seq DESC LIMIT 1").fetchone()
+            return (row["seq"], row["tag"]) if row else (0, "")
 
     def verify_audit(self):
+        """Verify the audit HMAC chain, every row MAC in nodes/grants/spent, and live state parity."""
         with self.lock:
+            meta = self.db.execute("SELECT * FROM meta WHERE id=1").fetchone()
+            if meta is None or type(meta["clock"]) is not int or meta["clock"] < 0:
+                return False
+            # Verify per-row MACs across all enforcement tables.
+            seen_agents = set()
+            for r in self.db.execute("SELECT kind,name,label,value,tag FROM nodes"):
+                if (type(r["label"]) is not int or type(r["value"]) is not bytes
+                        or not hmac.compare_digest(
+                            r["tag"], self._node_tag(r["kind"], r["name"], r["label"], r["value"]))):
+                    return False
+                if r["kind"] == "agent":
+                    seen_agents.add(r["name"])
+            if seen_agents != self.agents:
+                return False
+            gate_ids = set()
+            for r in self.db.execute(
+                    "SELECT id,kind,holder,tool,target,expiry,parent,action_tag,tag FROM grants"):
+                expected = self._grant_tag(r["id"], r["kind"], r["holder"], r["tool"], r["target"],
+                                           r["expiry"], r["parent"], r["action_tag"])
+                if not hmac.compare_digest(r["tag"], expected):
+                    return False
+                if r["kind"] == "gate":
+                    gate_ids.add(r["id"])
+            for r in self.db.execute("SELECT id,tag FROM spent"):
+                if r["id"] not in gate_ids or not hmac.compare_digest(r["tag"], self._spent_tag(r["id"])):
+                    return False
+            # Verify the append-only audit chain and bind live clock + state hash to its head.
             link = ""
+            prev_clock = 0
+            last = None
             for seq, row in enumerate(self.db.execute("SELECT * FROM audit ORDER BY seq"), 1):
-                if row["seq"] != seq or not hmac.compare_digest(
-                    row["tag"], self.mac("audit", seq, link, row["event"], row["actor"], row["ref"])
-                ):
+                if (row["seq"] != seq or type(row["clock"]) is not int or row["clock"] < prev_clock
+                        or not hmac.compare_digest(
+                            row["tag"], self.mac("audit", seq, link, row["event"], row["actor"],
+                                                 row["ref"], row["clock"], row["state_hash"]))):
                     return False
                 link = row["tag"]
-            return True
+                prev_clock = row["clock"]
+                last = row
+            live_hash = self._state_hash()
+            if last is None:
+                return meta["clock"] == 0 and hmac.compare_digest(live_hash, meta["init_hash"])
+            return meta["clock"] == last["clock"] and hmac.compare_digest(live_hash, last["state_hash"])
 
-    @staticmethod
-    def check_actor(p):
-        if type(p) is not str or p not in AGENTS:
+    def _recover_open_reservations(self):
+        """Fail closed on reopen if a prior crash left a reserve without returned/aborted."""
+        pending = {}
+        for row in self.db.execute("SELECT event,actor,ref FROM audit ORDER BY seq"):
+            if row["event"] == "reserve":
+                pending[row["ref"]] = row["actor"]
+            elif row["event"] in ("returned", "aborted", "recovered-crash"):
+                pending.pop(row["ref"], None)
+        if pending:
+            with self.tx():
+                for ref, actor in pending.items():
+                    self.mark("agent", actor, Label.UNKNOWN, b"")
+                    self.audit("recovered-crash", actor, ref)
+
+    def check_actor(self, p):
+        if type(p) is not str or p not in self.agents:
             raise ValueError("unbound principal")
 
     def node(self, kind, name):
         return self.db.execute("SELECT label,value FROM nodes WHERE kind=? AND name=?", (kind, name)).fetchone()
 
     def mark(self, kind, name, label, value):
-        self.db.execute("""INSERT INTO nodes VALUES (?,?,?,?) ON CONFLICT(kind,name) DO UPDATE SET
-                        label=nodes.label | excluded.label,value=excluded.value""", (kind, name, int(label), value))
+        row = self.node(kind, name)
+        merged = (row["label"] if row is not None else 0) | int(label)
+        tag = self._node_tag(kind, name, merged, value)
+        self.db.execute("""INSERT INTO nodes VALUES (?,?,?,?,?) ON CONFLICT(kind,name) DO UPDATE SET
+                        label=excluded.label,value=excluded.value,tag=excluded.tag""",
+                        (kind, name, merged, value, tag))
 
     def observe(self, p, origin, value):
         """Called by the authenticated source connector before bytes are made available."""
         self.check_actor(p)
-        label = ORIGINS.get(origin, Label.UNKNOWN) if type(origin) is str else Label.UNKNOWN
+        known = type(origin) is str and origin in ORIGINS
+        if known and (type(value) is not bytes or len(value) > MAX):
+            with self.tx():
+                self.mark("agent", p, ORIGINS[origin], b"")
+                self.audit("observe-rejected", p, origin)
+            raise ValueError("observed payload must be bytes within MAX")
+        label = ORIGINS[origin] if known else Label.UNKNOWN
         if type(value) is not bytes or len(value) > MAX:
             value, label = b"", Label.UNKNOWN
         with self.tx():
             self.mark("agent", p, label, value)
+            self.audit("observe", p, origin if known else "unknown")
 
     @staticmethod
     def check_store(kind, name):
@@ -225,25 +341,30 @@ class Broker:
             if type(value) is not bytes or len(value) > MAX:
                 raise ValueError("invalid internal value")
             self.mark(kind, name, label, value)
+            self.audit("save", p, encoded([kind, name]).decode("ascii"))
 
     def restore(self, p, kind, name):
         self.check_actor(p)
         self.check_store(kind, name)
         with self.tx():
             row = self.node(kind, name)
-            label, value = row if row is not None else (Label.UNKNOWN, b"")
+            label, value = (row["label"], row["value"]) if row is not None else (Label.UNKNOWN, b"")
             self.mark("agent", p, label, value)
+            self.audit("restore", p, encoded([kind, name]).decode("ascii"))
 
     def relay(self, src, dst):
         self.check_actor(src)
         self.check_actor(dst)
         with self.tx():
-            self.mark("agent", dst, *self.node("agent", src))
+            row = self.node("agent", src)
+            self.mark("agent", dst, row["label"], row["value"])
+            self.audit("relay", src, dst)
 
-    def issue(self, kind, holder, tool, target, expiry, parent="", tag="", issuer="founder"):
+    def issue(self, kind, holder, tool, target, expiry, parent="", tag="", issuer="operator"):
         serial = secrets.token_hex(16)
-        self.db.execute("INSERT INTO grants VALUES (?,?,?,?,?,?,?,?)",
-                        (serial, kind, holder, tool, target, expiry, parent, tag))
+        row_tag = self._grant_tag(serial, kind, holder, tool, target, expiry, parent, tag)
+        self.db.execute("INSERT INTO grants VALUES (?,?,?,?,?,?,?,?,?)",
+                        (serial, kind, holder, tool, target, expiry, parent, tag, row_tag))
         receipt = encoded([serial, holder, tool, target, expiry, parent, tag]).decode("ascii")
         self.audit("issue-" + kind, issuer, receipt)
         return serial + "." + self.mac("handle", kind, serial)
@@ -254,7 +375,14 @@ class Broker:
         serial, sig = token.split(".")
         if not hmac.compare_digest(sig, self.mac("handle", kind, serial)):
             return None
-        return self.db.execute("SELECT * FROM grants WHERE id=? AND kind=?", (serial, kind)).fetchone()
+        row = self.db.execute("SELECT * FROM grants WHERE id=? AND kind=?", (serial, kind)).fetchone()
+        if row is None:
+            return None
+        expected = self._grant_tag(row["id"], row["kind"], row["holder"], row["tool"], row["target"],
+                                   row["expiry"], row["parent"], row["action_tag"])
+        if not hmac.compare_digest(row["tag"], expected):
+            return None
+        return row
 
     @staticmethod
     def live(stamp, expiry):
@@ -276,7 +404,7 @@ class Broker:
             lease = self.decode(token, "lease")
             stamp = self.now()
             if (not lease or lease["holder"] != p or not self.live(stamp, expiry)
-                    or expiry > lease["expiry"] or self.node("agent", p)[0] != Label.CLEAN):
+                    or expiry > lease["expiry"] or not can_delegate(self.node("agent", p)["label"])):
                 self.audit("deny-delegation", p)
                 return None
             return self.issue("lease", dst, lease["tool"], lease["target"], expiry, lease["id"], issuer=p)
@@ -284,12 +412,12 @@ class Broker:
     def action_tag(self, action):
         return self.mac("action", action.tool, action.target, self.bindings[action.tool], action.body.hex())
 
-    def founder_approve(self, p, lease_token, action, expiry):
+    def operator_approve(self, p, lease_token, action, expiry):
         """Call only from a separate authenticated human UI after showing the exact action."""
         self.check_actor(p)
         with self.tx():
             lease = self.decode(lease_token, "lease")
-            if (self.node("agent", p)[0] & (Label.SECRET | Label.UNKNOWN)
+            if (not can_endorse(self.node("agent", p)["label"])
                     or not lease or lease["holder"] != p or type(action) is not Action or not action.valid()
                     or action.tool not in self.bindings
                     or (lease["tool"], lease["target"]) != (action.tool, action.target)
@@ -309,7 +437,8 @@ class Broker:
         with self.lock:
             with self.tx():
                 stamp = self.now()
-                label, value = self.node("agent", p)
+                row = self.node("agent", p)
+                label, value = row["label"], row["value"]
                 if current and type(action) is Action:
                     action = Action(action.tool, action.target, value)
                 if type(action) is not Action or not action.valid() or action.tool not in self.handlers:
@@ -327,24 +456,35 @@ class Broker:
                     self.audit("deny", p)
                     return False
                 if gate:
-                    self.db.execute("INSERT INTO spent VALUES (?)", (gate["id"],))
-                ref = encoded([lease["id"], gate["id"] if gate else "", action.tool, action.target,
-                               self.action_tag(action)]).decode("ascii")
-                self.audit("reserve", p, ref)
+                    self.db.execute("INSERT INTO spent VALUES (?,?)",
+                                    (gate["id"], self._spent_tag(gate["id"])))
                 ep = CATALOG[action.tool]
                 self.mark("agent", p, ep.result, b"")
+                ref = encoded([lease["id"], gate["id"] if gate else "", action.tool, action.target,
+                               self.action_tag(action), secrets.token_hex(8)]).decode("ascii")
+                self.audit("reserve", p, ref)
             # Same live owner and lock through callback and result capture. No automatic retry.
             self.busy = True
             try:
-                result = self.handlers[action.tool](action.body)
-                success = type(result) is bytes and len(result) <= MAX
-            except Exception:
-                result, success = b"", False
-            finally:
+                try:
+                    result = self.handlers[action.tool](action.body)
+                    success = type(result) is bytes and len(result) <= MAX
+                except Exception:
+                    result, success = b"", False
+            except BaseException:
+                self.busy = False
+                try:
+                    with self.tx():
+                        self.mark("agent", p, Label.UNKNOWN, b"")
+                        self.audit("aborted", p, ref)
+                except BaseException:
+                    self.closed = True
+                raise
+            else:
                 self.busy = False
             with self.tx():
-                # Only endpoints with an explicit result classification may return data.
-                if success and ep.result == Label.CLEAN and result:
+                # Only endpoints explicitly declared to return data may pass non-empty bytes.
+                if success and not ep.returns and result:
                     success = False
                 self.mark("agent", p, ep.result if success else Label.UNKNOWN, result if success else b"")
                 self.audit("returned", p, ref)

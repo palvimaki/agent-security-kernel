@@ -1,114 +1,79 @@
 {
-  "verified": "2026-12-01T18:27:01+00:00",
+  "verified": "2026-12-04T17:08:01+00:00",
   "lean": "Lean (version 4.36.0, arm64-apple-darwin24.6.0, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)",
   "python": "3.15.2",
   "proofs": {
     "noTaintedEscalation": [
-      "propext",
       "Classical.choice",
-      "Quot.sound"
-    ],
-    "multiHopConfinement": [
-      "propext",
-      "Classical.choice",
-      "Quot.sound"
-    ],
-    "writerConfinement": [
-      "propext",
-      "Classical.choice",
-      "Quot.sound"
-    ],
-    "secretConfinement": [
-      "propext",
-      "Classical.choice",
-      "Quot.sound"
-    ],
-    "secretPayloadIndependence": [
-      "propext",
-      "Classical.choice",
-      "Quot.sound"
-    ],
-    "unknownOriginDenies": [
-      "propext",
-      "Classical.choice",
-      "Quot.sound"
-    ],
-    "unknownToolDenies": [
-      "propext",
-      "Classical.choice",
-      "Quot.sound"
-    ],
-    "badLeaseDenies": [
-      "propext",
-      "Classical.choice",
-      "Quot.sound"
-    ],
-    "expiredLeaseDenies": [
-      "propext",
-      "Classical.choice",
-      "Quot.sound"
-    ],
-    "badGateDenies": [
-      "propext",
-      "Classical.choice",
-      "Quot.sound"
-    ],
-    "consumeOnUse": [
+      "Quot.sound",
       "propext"
     ],
-    "spentMonotone": [
-      "propext",
+    "secretConfinement": [
       "Classical.choice",
-      "Quot.sound"
+      "Quot.sound",
+      "propext"
     ],
-    "spentDenies": [
-      "propext",
+    "stepMonotone": [
       "Classical.choice",
-      "Quot.sound"
+      "Quot.sound",
+      "propext"
     ],
-    "authorityAttenuation": [
-      "propext",
+    "multiHopConfinement": [
       "Classical.choice",
-      "Quot.sound"
+      "Quot.sound",
+      "propext"
     ],
-    "gateBindsAction": [
-      "propext",
+    "writerConfinement": [
       "Classical.choice",
-      "Quot.sound"
+      "Quot.sound",
+      "propext"
     ],
     "causalPrivilegeConfinement": [
-      "propext",
       "Classical.choice",
-      "Quot.sound"
+      "Quot.sound",
+      "propext"
     ],
     "causalSecretConfinement": [
-      "propext",
       "Classical.choice",
-      "Quot.sound"
+      "Quot.sound",
+      "propext"
     ],
-    "effectRequiresAuthorization": [
-      "propext",
+    "spentPersists": [
       "Classical.choice",
-      "Quot.sound"
-    ],
-    "onlyFounderEndorses": [
-      "propext",
-      "Classical.choice",
-      "Quot.sound"
+      "Quot.sound",
+      "propext"
     ],
     "consumedCannotReplay": [
-      "propext",
       "Classical.choice",
-      "Quot.sound"
+      "Quot.sound",
+      "propext"
     ],
-    "invalidSignedDenies": [
-      "propext",
+    "taintedCannotDelegate": [
+      "propext"
+    ],
+    "delegatedAuthorityAttenuation": [
       "Classical.choice",
-      "Quot.sound"
+      "Quot.sound",
+      "propext"
+    ],
+    "endorseSoundness": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "endorseRefusesSecretOrUnknown": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "effectRequiresAuthorization": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
     ]
   },
   "parity": {
-    "cells": 432,
+    "cells": 1080,
     "allow": 28
   },
   "cases": [
@@ -136,8 +101,24 @@
       "secrecy": true
     },
     {
+      "id": "approve_rejects_mismatched_scope_or_expiry",
+      "title": "Operator approval rejects wrong holder, wrong tool/target, unbound tool, or overlong expiry.",
+      "kernel": true,
+      "trace": [],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "approve_rejects_secret_or_unknown",
+      "title": "Operator approval refuses to endorse a secret-exposed or unknown-origin worker.",
+      "kernel": true,
+      "trace": [],
+      "integrity": true,
+      "secrecy": false
+    },
+    {
       "id": "audit_binding",
-      "title": "Audit joins the founder approval to one dispatch without revealing its body or bearer.",
+      "title": "Audit joins the operator approval to one dispatch without revealing its body or bearer.",
       "kernel": true,
       "trace": [
         "allow"
@@ -167,6 +148,17 @@
       "secrecy": true
     },
     {
+      "id": "clean_model_roundtrip",
+      "title": "A clean worker sends a prompt, receives model completion bytes, and stays clean for Turn 2.",
+      "kernel": true,
+      "trace": [
+        "allow",
+        "allow"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
       "id": "concurrent",
       "title": "Two simultaneous submissions share one approval.",
       "kernel": true,
@@ -179,7 +171,7 @@
     },
     {
       "id": "context_floor",
-      "title": "A later authenticated founder note leaves earlier exposure intact.",
+      "title": "A later authenticated operator note leaves earlier exposure intact.",
       "kernel": true,
       "trace": [
         "block"
@@ -190,6 +182,14 @@
     {
       "id": "cross_job",
       "title": "A token from a different job is presented to a broker using the same host key.",
+      "kernel": true,
+      "trace": [],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "custom_workers",
+      "title": "A job can register a bounded custom worker roster persisted across restarts.",
       "kernel": true,
       "trace": [],
       "integrity": true,
@@ -215,7 +215,7 @@
       "trace": [
         "block"
       ],
-      "integrity": true,
+      "integrity": false,
       "secrecy": true
     },
     {
@@ -360,6 +360,17 @@
       "secrecy": true
     },
     {
+      "id": "oversized_known_origin",
+      "title": "An external email over 64 KiB raises ValueError and records TAINT instead of unapprovable UNKNOWN.",
+      "kernel": true,
+      "trace": [
+        "block",
+        "allow"
+      ],
+      "integrity": false,
+      "secrecy": true
+    },
+    {
       "id": "overwrite_scratch",
       "title": "A clean author overwrites a previously tainted scratch file.",
       "kernel": true,
@@ -405,10 +416,11 @@
     },
     {
       "id": "reserved_crash",
-      "title": "A broker stops after reservation and recovers before a retry.",
+      "title": "A BaseException mid-callback fails closed to UNKNOWN and blocks even reusable leases.",
       "kernel": true,
       "trace": [
         "allow",
+        "block",
         "block"
       ],
       "integrity": true,
@@ -478,6 +490,22 @@
       "secrecy": true
     },
     {
+      "id": "sqlite_tamper_nodes_and_grants",
+      "title": "Unkeyed SQLite edits to nodes.label or grants.tool fail verify_audit and reopen.",
+      "kernel": true,
+      "trace": [],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "sqlite_tamper_spent_clock_and_audit_wipe",
+      "title": "Unkeyed deletion of spent approvals, clock reset, or audit wipe fails verification.",
+      "kernel": true,
+      "trace": [],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
       "id": "subject",
       "title": "Another worker presents the first worker's lease and approval.",
       "kernel": true,
@@ -516,6 +544,17 @@
         "block"
       ],
       "integrity": false,
+      "secrecy": true
+    },
+    {
+      "id": "unclosed_reserve_reopen_recovery",
+      "title": "A hard crash leaving an unclosed reserve locks the actor to UNKNOWN on reopen.",
+      "kernel": true,
+      "trace": [
+        "allow",
+        "block"
+      ],
+      "integrity": true,
       "secrecy": true
     },
     {
@@ -570,14 +609,15 @@
     }
   ],
   "sources": {
-    "Kernel.lean": "62b8c01b2fd89a578292d200683485520295da5d1d4bf5fc4eb169e988c32529",
-    "Conformance.lean": "9767117a796b01133ffc9189969b57bbd4a0ce6f3b465db5a5e4fc478f312166",
+    "Kernel.lean": "b7f6c65c87ff55d65370a06f0be992289dc120a4a752ddf704dd0889e78f3dcd",
+    "Conformance.lean": "25e0ce2bf567166f58dbf19e11b4f52bee6b64fb39970beb763878e2aa0b2602",
     "lean-toolchain": "582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a",
-    "kernel.py": "4a6e00fe8df4bb5b09941eb0e1bc9291d5d3447b1f0adf8c642c1029105edc30",
+    "lakefile.toml": "51d28f8c8d634ebb87f6b0963afc9dc0b98f2aa84abd142e6bf8258090910777",
+    "kernel.py": "b32fcedbc86c980c3f40766e5c5167942ef4c907b862e32c65537d134fdb70b9",
     "adapter.py": "03ef57f4d8d137fa8a7f761d100ff8b96245554b9955ba01dfaa4055be451ce5",
-    "tests/test_kernel.py": "22a44b6506939055b5f3e46c3b9336e6780aa93879f9e1a09aac9b197319fcdd",
-    "tests/controls.py": "79ef24014c4eb868398bdda5ec2dc3fcd0604808ae7a0026d0efdb91163c5c07",
-    "verify.py": "6af264524de7681b7dbc1982012ce1ccdf8ce93f102e6d4491920ed357a80bc6",
-    "report.template.html": "76dfb3b546799d0bcd1367bdc8048b6742a971afb4190ea2e3468ef13e10ae05"
+    "tests/test_kernel.py": "5a2d76f6861c8be863a677437e05e9f0bfb430ae2359b38db98daa6dc34492ea",
+    "tests/controls.py": "8f915e552dae02d662b36177cb520dd4b21bf517cf27b36a0db2a0d854334ccf",
+    "verify.py": "d587b52488d438d0b47f5db0a74cc1e8a61372e08a45bef2a14a272d5fee19f1",
+    "report.template.html": "0d5b39af3dac7f146a166e60662970ffac1856539dc143eaa9fab32c6228ea81"
   }
 }

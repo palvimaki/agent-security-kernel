@@ -100,6 +100,25 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT,'
 """
 
 
+def _schema_digest(conn):
+    objs = [[r[0], r[1], r[2], r[3]]
+            for r in conn.execute(
+                "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name")]
+    return hashlib.sha256(encoded(objs)).hexdigest()
+
+
+def _expected_schema_hash():
+    mem = sqlite3.connect(":memory:")
+    try:
+        mem.executescript(SCHEMA)
+        return _schema_digest(mem)
+    finally:
+        mem.close()
+
+
+EXPECTED_SCHEMA_HASH = _expected_schema_hash()
+
+
 class Broker:
     """Trusted host object, one live instance per database. Adapters run in the broker process.
 
@@ -142,6 +161,7 @@ class Broker:
             try:
                 self.db.row_factory = sqlite3.Row
                 self.db.execute("PRAGMA synchronous=FULL")
+                self.db.execute("PRAGMA trusted_schema=OFF")
                 if empty:
                     self.db.executescript("BEGIN IMMEDIATE;" + SCHEMA)
                     self.instance = secrets.token_hex(16)
@@ -200,7 +220,10 @@ class Broker:
         return hashlib.sha256(encoded([nodes, grants, spent])).hexdigest()
 
     def _verify_live_state(self):
-        """Authenticate meta, every row MAC in nodes/grants/spent, and audit-head state parity."""
+        """Authenticate SQLite schema, meta, every row MAC in nodes/grants/spent, and audit-head parity."""
+        if (not hmac.compare_digest(_schema_digest(self.db), EXPECTED_SCHEMA_HASH)
+                or self.db.execute("SELECT COUNT(*) FROM sqlite_temp_master").fetchone()[0] != 0):
+            return False
         meta = self.db.execute("SELECT * FROM meta WHERE id=1").fetchone()
         if (meta is None or meta["instance"] != self.instance
                 or meta["registry"] != self.registry or meta["agents"] != self.agents_json

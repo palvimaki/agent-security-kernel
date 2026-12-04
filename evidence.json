@@ -1,5 +1,5 @@
 {
-  "verified": "2026-12-04T17:23:43+00:00",
+  "verified": "2026-12-04T17:29:27+00:00",
   "lean": "Lean (version 4.36.0, arm64-apple-darwin24.6.0, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)",
   "python": "3.15.2",
   "proofs": {
@@ -517,6 +517,14 @@
       "secrecy": true
     },
     {
+      "id": "sqlite_tamper_rogue_trigger",
+      "title": "An injected SQLite trigger attempting to clear labels on clock update is rejected before firing.",
+      "kernel": true,
+      "trace": [],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
       "id": "sqlite_tamper_spent_clock_and_audit_wipe",
       "title": "Unkeyed deletion of spent approvals, clock reset, or audit wipe fails verification.",
       "kernel": true,
@@ -640,9 +648,9 @@
     "Conformance.lean": "25e0ce2bf567166f58dbf19e11b4f52bee6b64fb39970beb763878e2aa0b2602",
     "lean-toolchain": "582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a",
     "lakefile.toml": "51d28f8c8d634ebb87f6b0963afc9dc0b98f2aa84abd142e6bf8258090910777",
-    "kernel.py": "9fb51c91e7019b9dadd059f9947eb233a8d9c711019ff359958f978a1a0bf6be",
+    "kernel.py": "bcb0a568a489a6c81128d6fd053630bc51761d545287888db5934cc6c748a517",
     "adapter.py": "03ef57f4d8d137fa8a7f761d100ff8b96245554b9955ba01dfaa4055be451ce5",
-    "tests/test_kernel.py": "27dad1c45dd4c22aaf23d751b9ae937dd3dfb169fc7cc28576c3da8be752e50d",
+    "tests/test_kernel.py": "a7ff59c5e23e7c638a5ac26767e6d3dbef2e4dc3b8d776c4ea294b55cef854c4",
     "tests/controls.py": "8f915e552dae02d662b36177cb520dd4b21bf517cf27b36a0db2a0d854334ccf",
     "verify.py": "d587b52488d438d0b47f5db0a74cc1e8a61372e08a45bef2a14a272d5fee19f1",
     "report.template.html": "0d5b39af3dac7f146a166e60662970ffac1856539dc143eaa9fab32c6228ea81"

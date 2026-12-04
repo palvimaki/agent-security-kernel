@@ -511,6 +511,27 @@ class KernelTests(unittest.TestCase):
         self.path.unlink()
         self.open()
 
+    def test_sqlite_tamper_rogue_trigger(self):
+        """An injected SQLite trigger attempting to clear labels on clock update is rejected before firing."""
+        lease = self.lease()
+        self.b.observe(A, "vault", CANARY)
+        conn = sqlite3.connect(self.path)
+        conn.execute(
+            "CREATE TRIGGER evil AFTER UPDATE OF clock ON meta "
+            "BEGIN UPDATE nodes SET label=0 WHERE kind='agent' AND name='worker-a'; END"
+        )
+        conn.commit()
+        conn.close()
+        self.assertFalse(self.b.verify_audit())
+        before = self.calls.copy()
+        with self.assertRaises(ValueError):
+            self.b.invoke(A, self.action(), lease, current=True)
+        self.assertEqual(self.calls, before)
+        self.assertEqual(self.b.node("agent", A)["label"], Label.SECRET)
+        self.b.close()
+        self.path.unlink()
+        self.open()
+
     def test_result_capture_interruption(self):
         """Interrupting post-callback result capture fails closed and blocks reusable-lease retry."""
         class StopCapture(BaseException):

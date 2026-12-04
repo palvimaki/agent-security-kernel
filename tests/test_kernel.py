@@ -512,7 +512,7 @@ class KernelTests(unittest.TestCase):
         self.open()
 
     def test_sqlite_tamper_rogue_trigger(self):
-        """An injected SQLite trigger attempting to clear labels on clock update is rejected before firing."""
+        """Injected or cached SQLite triggers cannot fire on clock update or clear SECRET labels."""
         lease = self.lease()
         self.b.observe(A, "vault", CANARY)
         conn = sqlite3.connect(self.path)
@@ -521,9 +521,25 @@ class KernelTests(unittest.TestCase):
             "BEGIN UPDATE nodes SET label=0 WHERE kind='agent' AND name='worker-a'; END"
         )
         conn.commit()
-        conn.close()
+        # 1. verify_audit loads the altered schema and rejects it.
         self.assertFalse(self.b.verify_audit())
+        # 2. Removing the trigger row via writable_schema without advancing schema_version must not
+        #    leave a cached trigger active on the next invocation.
+        conn.execute("PRAGMA writable_schema=ON")
+        conn.execute("DELETE FROM sqlite_master WHERE name='evil'")
+        conn.execute("PRAGMA writable_schema=OFF")
+        conn.commit()
         before = self.calls.copy()
+        self.assertFalse(self.b.invoke(A, self.action(), lease, current=True))
+        self.assertEqual(self.calls, before)
+        self.assertEqual(self.b.node("agent", A)["label"], Label.SECRET)
+        # 3. Direct trigger presence during invoke raises ValueError and poisons the live broker.
+        conn.execute(
+            "CREATE TRIGGER evil2 AFTER UPDATE OF clock ON meta "
+            "BEGIN UPDATE nodes SET label=0 WHERE kind='agent' AND name='worker-a'; END"
+        )
+        conn.commit()
+        conn.close()
         with self.assertRaises(ValueError):
             self.b.invoke(A, self.action(), lease, current=True)
         self.assertEqual(self.calls, before)

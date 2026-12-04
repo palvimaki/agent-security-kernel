@@ -220,7 +220,8 @@ class Broker:
         return hashlib.sha256(encoded([nodes, grants, spent])).hexdigest()
 
     def _verify_live_state(self):
-        """Authenticate SQLite schema, meta, every row MAC in nodes/grants/spent, and audit-head parity."""
+        """Reload and authenticate SQLite schema, meta, row MACs in nodes/grants/spent, and audit-head parity."""
+        self.db.execute("PRAGMA writable_schema=RESET")
         if (not hmac.compare_digest(_schema_digest(self.db), EXPECTED_SCHEMA_HASH)
                 or self.db.execute("SELECT COUNT(*) FROM sqlite_temp_master").fetchone()[0] != 0):
             return False
@@ -286,6 +287,7 @@ class Broker:
             self.db.execute("BEGIN IMMEDIATE")
             try:
                 if not self._verify_live_state():
+                    self.poisoned = True
                     raise ValueError("broker integrity check failed")
                 yield
                 self.db.commit()

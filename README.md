@@ -85,7 +85,7 @@ This prototype stops intentionally at the reference-monitor core. Turning it int
 
 ## Verification status
 
-Local verification checks 14 core named Lean theorems with only standard Lean axioms (`propext`, `Classical.choice`, `Quot.sound`) and matches 1,080 real broker decisions against the Lean model (28 dispatches, 1,052 denials). All 56 adversarial, tampering, concurrency, endorsement-guard, and crash-recovery scenarios pass. Weakening integrity enforcement causes 11 assertion failures; weakening secrecy enforcement causes 5.
+Local verification checks 14 core named Lean theorems with only standard Lean axioms (`propext`, `Classical.choice`, `Quot.sound`) and matches 1,080 real broker decisions against the Lean model (28 dispatches, 1,052 denials). All 56 adversarial, tampering, concurrency, endorsement-guard, and crash-recovery scenarios pass. Weakening integrity enforcement causes 11 assertion failures; weakening secrecy enforcement causes 6.
 
 ## License
 

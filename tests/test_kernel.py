@@ -472,11 +472,72 @@ class KernelTests(unittest.TestCase):
                 fn()
         self.assertFalse(self.calls)
 
+    def test_live_tamper_rejected_before_invoke(self):
+        """Live SQLite tampering with spent rows or SECRET labels is rejected before dispatch."""
+        self.flow()
+        lease = self.lease()
+        act = self.action(body=b"once")
+        gate = self.approve(lease, act)
+        self.assertTrue(self.b.invoke(A, act, lease, gate))
+        # Delete spent row on the live DB and verify invoke refuses before running callback.
+        self.b.db.execute("DELETE FROM spent")
+        before = self.calls.copy()
+        with self.assertRaises(ValueError):
+            self.b.invoke(A, act, lease, gate)
+        self.assertEqual(self.calls, before)
+        self.assertFalse(self.b.verify_audit())
+        # Fresh DB: clear SECRET label on live DB and verify invoke refuses.
+        self.b.close()
+        self.path.unlink()
+        self.open()
+        lease2 = self.lease()
+        self.b.observe(A, "vault", CANARY)
+        self.b.db.execute("UPDATE nodes SET label=0 WHERE kind='agent' AND name=?", (A,))
+        with self.assertRaises(ValueError):
+            self.b.invoke(A, self.action(), lease2)
+        self.assertFalse(self.b.verify_audit())
+        # Leave a clean DB for tearDown.
+        self.b.close()
+        self.path.unlink()
+        self.open()
+
+    def test_verify_audit_checks_meta(self):
+        """Modifying static metadata fields fails verify_audit even with non-empty audit."""
+        self.lease()
+        self.assertTrue(self.b.verify_audit())
+        self.b.db.execute("UPDATE meta SET registry='0' WHERE id=1")
+        self.assertFalse(self.b.verify_audit())
+        self.b.close()
+        self.path.unlink()
+        self.open()
+
+    def test_result_capture_interruption(self):
+        """Interrupting post-callback result capture fails closed and blocks reusable-lease retry."""
+        class StopCapture(BaseException):
+            pass
+        lease = self.lease("deploy")
+        real_audit = self.b.audit
+        def interrupt_returned(event, actor, ref=""):
+            if event == "returned":
+                raise StopCapture()
+            return real_audit(event, actor, ref)
+        self.b.audit = interrupt_returned
+        try:
+            with self.assertRaises(StopCapture):
+                self.b.invoke(A, self.action("deploy"), lease)
+        finally:
+            self.b.audit = real_audit
+        self.assertEqual(self.b.node("agent", A)["label"], Label.UNKNOWN)
+        self.block(A, self.action("deploy"), lease)
+
     def test_custom_workers(self):
-        """A job can register a bounded custom worker roster persisted across restarts."""
+        """A job accepts an iterator worker roster, rejects scalar strings, and persists the roster."""
+        with self.assertRaises(ValueError):
+            Broker(self.path.with_name("scalar.db"), self.key, self.handlers, lambda: 100,
+                   bindings=self.bindings, workers="planner")
         custom_path = self.path.with_name("custom.db")
         b = Broker(custom_path, self.key, self.handlers, lambda: 100,
-                   bindings=self.bindings, workers=("planner", "executor"))
+                   bindings=self.bindings, workers=iter(("planner", "executor")))
         try:
             lease = b.grant("planner", OUT, 200)
             self.assertTrue(b.invoke("planner", self.action(), lease))

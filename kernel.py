@@ -116,17 +116,21 @@ class Broker:
         if set(bindings) != set(handlers) or any(type(v) is not str or
                 not re.fullmatch(r"[0-9a-f]{64}", v) for v in bindings.values()):
             raise ValueError("every enabled endpoint needs an immutable manifest digest")
-        if (not workers or any(type(w) is not str or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", w)
-                or w in ("operator", "orchestrator", "external") for w in workers)):
+        if isinstance(workers, (str, bytes)):
             raise ValueError("invalid worker registration")
-        self.agents = frozenset(("operator", "orchestrator", *workers))
-        agents_json = encoded(sorted(self.agents)).decode("ascii")
+        roster = tuple(workers)
+        if (not roster or any(type(w) is not str or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", w)
+                or w in ("operator", "orchestrator", "external") for w in roster)):
+            raise ValueError("invalid worker registration")
+        self.agents = frozenset(("operator", "orchestrator", *roster))
+        self.agents_json = encoded(sorted(self.agents)).decode("ascii")
         self.bindings = MappingProxyType(dict(bindings))
-        registry = hashlib.sha256(encoded(sorted(self.bindings.items()))).hexdigest()
+        self.registry = hashlib.sha256(encoded(sorted(self.bindings.items()))).hexdigest()
         self.key, self.clock = key, clock
         self.handlers = MappingProxyType(dict(handlers))
         self.lock = threading.RLock()
         self.busy = False
+        self.poisoned = False
         self.closed = False
         self.fd = os.open(str(path) + ".owner", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
@@ -146,18 +150,15 @@ class Broker:
                                         (p, self._node_tag("agent", p, 0, b"")))
                     init_hash = self._state_hash()
                     self.db.execute("INSERT INTO meta VALUES (1,?,?,?,?,0,?)",
-                                    (self.instance, self.mac("key-check", registry, agents_json, init_hash),
-                                     registry, agents_json, init_hash))
+                                    (self.instance,
+                                     self.mac("key-check", self.registry, self.agents_json, init_hash),
+                                     self.registry, self.agents_json, init_hash))
                     self.db.commit()
                 meta = self.db.execute("SELECT * FROM meta WHERE id=1").fetchone()
-                if meta is None:
+                if meta is None or type(meta["instance"]) is not str:
                     raise ValueError("broker integrity check failed")
                 self.instance = meta["instance"]
-                if (registry != meta["registry"] or agents_json != meta["agents"]
-                        or not hmac.compare_digest(
-                            meta["key_check"],
-                            self.mac("key-check", registry, agents_json, meta["init_hash"]))
-                        or not self.verify_audit()):
+                if not self.verify_audit():
                     raise ValueError("broker integrity check failed")
                 self._recover_open_reservations()
             except BaseException:
@@ -198,13 +199,71 @@ class Broker:
         spent = [[r["id"], r["tag"]] for r in self.db.execute("SELECT id,tag FROM spent ORDER BY id")]
         return hashlib.sha256(encoded([nodes, grants, spent])).hexdigest()
 
+    def _verify_live_state(self):
+        """Authenticate meta, every row MAC in nodes/grants/spent, and audit-head state parity."""
+        meta = self.db.execute("SELECT * FROM meta WHERE id=1").fetchone()
+        if (meta is None or meta["instance"] != self.instance
+                or meta["registry"] != self.registry or meta["agents"] != self.agents_json
+                or type(meta["clock"]) is not int or meta["clock"] < 0
+                or type(meta["init_hash"]) is not str or type(meta["key_check"]) is not str
+                or not hmac.compare_digest(
+                    meta["key_check"],
+                    self.mac("key-check", self.registry, self.agents_json, meta["init_hash"]))):
+            return False
+        seen_agents = set()
+        for r in self.db.execute("SELECT kind,name,label,value,tag FROM nodes"):
+            if (type(r["label"]) is not int or type(r["value"]) is not bytes or type(r["tag"]) is not str
+                    or not hmac.compare_digest(
+                        r["tag"], self._node_tag(r["kind"], r["name"], r["label"], r["value"]))):
+                return False
+            if r["kind"] == "agent":
+                seen_agents.add(r["name"])
+        if seen_agents != self.agents:
+            return False
+        gate_ids = set()
+        for r in self.db.execute(
+                "SELECT id,kind,holder,tool,target,expiry,parent,action_tag,tag FROM grants"):
+            expected = self._grant_tag(r["id"], r["kind"], r["holder"], r["tool"], r["target"],
+                                       r["expiry"], r["parent"], r["action_tag"])
+            if type(r["tag"]) is not str or not hmac.compare_digest(r["tag"], expected):
+                return False
+            if r["kind"] == "gate":
+                gate_ids.add(r["id"])
+        for r in self.db.execute("SELECT id,tag FROM spent"):
+            if (r["id"] not in gate_ids or type(r["tag"]) is not str
+                    or not hmac.compare_digest(r["tag"], self._spent_tag(r["id"]))):
+                return False
+        last = self.db.execute(
+            "SELECT seq,event,actor,ref,clock,state_hash,tag FROM audit ORDER BY seq DESC LIMIT 1"
+        ).fetchone()
+        live_hash = self._state_hash()
+        if last is None:
+            return meta["clock"] == 0 and hmac.compare_digest(live_hash, meta["init_hash"])
+        if (type(last["seq"]) is not int or last["seq"] < 1
+                or type(last["clock"]) is not int or type(last["state_hash"]) is not str
+                or type(last["tag"]) is not str or meta["clock"] != last["clock"]
+                or not hmac.compare_digest(live_hash, last["state_hash"])):
+            return False
+        if last["seq"] == 1:
+            prev_tag = ""
+        else:
+            prev = self.db.execute("SELECT tag FROM audit WHERE seq=?", (last["seq"] - 1,)).fetchone()
+            if prev is None or type(prev["tag"]) is not str:
+                return False
+            prev_tag = prev["tag"]
+        expected_head = self.mac("audit", last["seq"], prev_tag, last["event"], last["actor"],
+                                 last["ref"], last["clock"], last["state_hash"])
+        return hmac.compare_digest(last["tag"], expected_head)
+
     @contextmanager
     def tx(self):
         with self.lock:
-            if self.closed or self.busy:
+            if self.closed or self.busy or self.poisoned:
                 raise RuntimeError("broker unavailable")
             self.db.execute("BEGIN IMMEDIATE")
             try:
+                if not self._verify_live_state():
+                    raise ValueError("broker integrity check failed")
                 yield
                 self.db.commit()
             except BaseException:
@@ -233,51 +292,22 @@ class Broker:
             return (row["seq"], row["tag"]) if row else (0, "")
 
     def verify_audit(self):
-        """Verify the audit HMAC chain, every row MAC in nodes/grants/spent, and live state parity."""
+        """Verify metadata, every row MAC in nodes/grants/spent, the full audit chain, and live parity."""
         with self.lock:
-            meta = self.db.execute("SELECT * FROM meta WHERE id=1").fetchone()
-            if meta is None or type(meta["clock"]) is not int or meta["clock"] < 0:
+            if not self._verify_live_state():
                 return False
-            # Verify per-row MACs across all enforcement tables.
-            seen_agents = set()
-            for r in self.db.execute("SELECT kind,name,label,value,tag FROM nodes"):
-                if (type(r["label"]) is not int or type(r["value"]) is not bytes
-                        or not hmac.compare_digest(
-                            r["tag"], self._node_tag(r["kind"], r["name"], r["label"], r["value"]))):
-                    return False
-                if r["kind"] == "agent":
-                    seen_agents.add(r["name"])
-            if seen_agents != self.agents:
-                return False
-            gate_ids = set()
-            for r in self.db.execute(
-                    "SELECT id,kind,holder,tool,target,expiry,parent,action_tag,tag FROM grants"):
-                expected = self._grant_tag(r["id"], r["kind"], r["holder"], r["tool"], r["target"],
-                                           r["expiry"], r["parent"], r["action_tag"])
-                if not hmac.compare_digest(r["tag"], expected):
-                    return False
-                if r["kind"] == "gate":
-                    gate_ids.add(r["id"])
-            for r in self.db.execute("SELECT id,tag FROM spent"):
-                if r["id"] not in gate_ids or not hmac.compare_digest(r["tag"], self._spent_tag(r["id"])):
-                    return False
-            # Verify the append-only audit chain and bind live clock + state hash to its head.
             link = ""
             prev_clock = 0
-            last = None
             for seq, row in enumerate(self.db.execute("SELECT * FROM audit ORDER BY seq"), 1):
                 if (row["seq"] != seq or type(row["clock"]) is not int or row["clock"] < prev_clock
+                        or type(row["tag"]) is not str
                         or not hmac.compare_digest(
                             row["tag"], self.mac("audit", seq, link, row["event"], row["actor"],
                                                  row["ref"], row["clock"], row["state_hash"]))):
                     return False
                 link = row["tag"]
                 prev_clock = row["clock"]
-                last = row
-            live_hash = self._state_hash()
-            if last is None:
-                return meta["clock"] == 0 and hmac.compare_digest(live_hash, meta["init_hash"])
-            return meta["clock"] == last["clock"] and hmac.compare_digest(live_hash, last["state_hash"])
+            return True
 
     def _recover_open_reservations(self):
         """Fail closed on reopen if a prior crash left a reserve without returned/aborted."""
@@ -463,14 +493,23 @@ class Broker:
                 ref = encoded([lease["id"], gate["id"] if gate else "", action.tool, action.target,
                                self.action_tag(action), secrets.token_hex(8)]).decode("ascii")
                 self.audit("reserve", p, ref)
-            # Same live owner and lock through callback and result capture. No automatic retry.
-            self.busy = True
+            # Protect the entire interval from committed reservation through durable result capture.
             try:
+                self.busy = True
                 try:
-                    result = self.handlers[action.tool](action.body)
-                    success = type(result) is bytes and len(result) <= MAX
-                except Exception:
-                    result, success = b"", False
+                    try:
+                        result = self.handlers[action.tool](action.body)
+                        success = type(result) is bytes and len(result) <= MAX
+                    except Exception:
+                        result, success = b"", False
+                finally:
+                    self.busy = False
+                with self.tx():
+                    # Only endpoints explicitly declared to return data may pass non-empty bytes.
+                    if success and not ep.returns and result:
+                        success = False
+                    self.mark("agent", p, ep.result if success else Label.UNKNOWN, result if success else b"")
+                    self.audit("returned", p, ref)
             except BaseException:
                 self.busy = False
                 try:
@@ -478,14 +517,6 @@ class Broker:
                         self.mark("agent", p, Label.UNKNOWN, b"")
                         self.audit("aborted", p, ref)
                 except BaseException:
-                    self.closed = True
+                    self.poisoned = True
                 raise
-            else:
-                self.busy = False
-            with self.tx():
-                # Only endpoints explicitly declared to return data may pass non-empty bytes.
-                if success and not ep.returns and result:
-                    success = False
-                self.mark("agent", p, ep.result if success else Label.UNKNOWN, result if success else b"")
-                self.audit("returned", p, ref)
             return True  # Authorization receipt. Backend error data stays private.

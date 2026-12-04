@@ -67,7 +67,7 @@ broker.observe("worker-a", "email", inbound_bytes)
 # An independent authenticated human UI calls operator_approve for an exact public proposal.
 ```
 
-For a five-step outline of how to wire this pattern into an existing agent harness, see the [report](report.html#integration). All output to a hosted model, including the initial task and continuation history, must pass the `prompt.send` endpoint. A clean worker sending a clean prompt receives completion bytes and stays clean across turns; once tainted by external input, subsequent `prompt.send` calls require an exact human endorsement. An internal save or restore moves bytes only within the broker's private SQLite compartment and never emits them to a worker. Host integrations must join **every** contributing context before saving derived content.
+For a five-step outline of how to wire this pattern into an existing agent harness, see the [report](report.html#integration). All output to a hosted model, including the initial task and continuation history, must pass the `prompt.send` endpoint. A clean worker sending a clean prompt captures completion bytes in its private broker node and stays clean across turns (while worker-visible delivery remains a Stage-2 open problem); once tainted by external input, subsequent `prompt.send` calls require an exact human endorsement. An internal save or restore moves bytes only within the broker's private SQLite compartment and never emits them to a worker. Host integrations must join **every** contributing context before saving derived content.
 
 ## Assurance boundary
 
@@ -85,7 +85,7 @@ This prototype stops intentionally at the reference-monitor core. Turning it int
 
 ## Verification status
 
-Local verification checks 14 core named Lean theorems with only standard Lean axioms (`propext`, `Classical.choice`, `Quot.sound`) and matches 1,080 real broker decisions against the Lean model (28 dispatches, 1,052 denials). All 52 adversarial, tampering, concurrency, endorsement-guard, and crash-recovery scenarios pass. Weakening integrity enforcement causes 11 assertion failures; weakening secrecy enforcement causes 5.
+Local verification checks 14 core named Lean theorems with only standard Lean axioms (`propext`, `Classical.choice`, `Quot.sound`) and matches 1,080 real broker decisions against the Lean model (28 dispatches, 1,052 denials). All 55 adversarial, tampering, concurrency, endorsement-guard, and crash-recovery scenarios pass. Weakening integrity enforcement causes 11 assertion failures; weakening secrecy enforcement causes 5.
 
 ## License
 

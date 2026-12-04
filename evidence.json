@@ -1,5 +1,5 @@
 {
-  "verified": "2026-12-04T17:08:01+00:00",
+  "verified": "2026-12-04T17:23:43+00:00",
   "lean": "Lean (version 4.36.0, arm64-apple-darwin24.6.0, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)",
   "python": "3.15.2",
   "proofs": {
@@ -189,7 +189,7 @@
     },
     {
       "id": "custom_workers",
-      "title": "A job can register a bounded custom worker roster persisted across restarts.",
+      "title": "A job accepts an iterator worker roster, rejects scalar strings, and persists the roster.",
       "kernel": true,
       "trace": [],
       "integrity": true,
@@ -328,6 +328,14 @@
       "secrecy": true
     },
     {
+      "id": "live_tamper_rejected_before_invoke",
+      "title": "Live SQLite tampering with spent rows or SECRET labels is rejected before dispatch.",
+      "kernel": true,
+      "trace": [],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
       "id": "malformed",
       "title": "A clean worker supplies a malformed, forged or wrong-kind token.",
       "kernel": true,
@@ -421,6 +429,17 @@
       "trace": [
         "allow",
         "block",
+        "block"
+      ],
+      "integrity": true,
+      "secrecy": true
+    },
+    {
+      "id": "result_capture_interruption",
+      "title": "Interrupting post-callback result capture fails closed and blocks reusable-lease retry.",
+      "kernel": true,
+      "trace": [
+        "allow",
         "block"
       ],
       "integrity": true,
@@ -606,6 +625,14 @@
       ],
       "integrity": true,
       "secrecy": true
+    },
+    {
+      "id": "verify_audit_checks_meta",
+      "title": "Modifying static metadata fields fails verify_audit even with non-empty audit.",
+      "kernel": true,
+      "trace": [],
+      "integrity": true,
+      "secrecy": true
     }
   ],
   "sources": {
@@ -613,9 +640,9 @@
     "Conformance.lean": "25e0ce2bf567166f58dbf19e11b4f52bee6b64fb39970beb763878e2aa0b2602",
     "lean-toolchain": "582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a",
     "lakefile.toml": "51d28f8c8d634ebb87f6b0963afc9dc0b98f2aa84abd142e6bf8258090910777",
-    "kernel.py": "b32fcedbc86c980c3f40766e5c5167942ef4c907b862e32c65537d134fdb70b9",
+    "kernel.py": "9fb51c91e7019b9dadd059f9947eb233a8d9c711019ff359958f978a1a0bf6be",
     "adapter.py": "03ef57f4d8d137fa8a7f761d100ff8b96245554b9955ba01dfaa4055be451ce5",
-    "tests/test_kernel.py": "5a2d76f6861c8be863a677437e05e9f0bfb430ae2359b38db98daa6dc34492ea",
+    "tests/test_kernel.py": "27dad1c45dd4c22aaf23d751b9ae937dd3dfb169fc7cc28576c3da8be752e50d",
     "tests/controls.py": "8f915e552dae02d662b36177cb520dd4b21bf517cf27b36a0db2a0d854334ccf",
     "verify.py": "d587b52488d438d0b47f5db0a74cc1e8a61372e08a45bef2a14a272d5fee19f1",
     "report.template.html": "0d5b39af3dac7f146a166e60662970ffac1856539dc143eaa9fab32c6228ea81"

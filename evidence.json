@@ -1,5 +1,5 @@
 {
-  "verified": "2026-12-08T08:31:44+00:00",
+  "verified": "2026-12-08T08:37:14+00:00",
   "lean": "Lean (version 4.36.0, arm64-apple-darwin24.6.0, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)",
   "python": "3.15.2",
   "proofs": {
@@ -607,6 +607,18 @@
       "view": true
     },
     {
+      "id": "legacy_handler_rejected",
+      "title": "A one-argument callback cannot be registered, so no receipt hides a skipped effect.",
+      "kernel": true,
+      "trace": [],
+      "integrity": true,
+      "secrecy": true,
+      "scope": true,
+      "role": true,
+      "quarantine": true,
+      "view": true
+    },
+    {
       "id": "live_tamper_rejected_before_invoke",
       "title": "Live SQLite tampering with spent rows or SECRET labels is rejected before dispatch.",
       "kernel": true,
@@ -1123,6 +1135,20 @@
       "view": true
     },
     {
+      "id": "view_keeps_reader_answer",
+      "title": "A reader views a store record after answering; its answer bytes do not change.",
+      "kernel": true,
+      "trace": [
+        "allow"
+      ],
+      "integrity": true,
+      "secrecy": true,
+      "scope": true,
+      "role": true,
+      "quarantine": true,
+      "view": true
+    },
+    {
       "id": "view_labels_first",
       "title": "Viewing a summary that a tainted worker wrote taints the clean viewer before return.",
       "kernel": true,
@@ -1168,14 +1194,14 @@
   ],
   "sources": {
     "Kernel.lean": "6c3a9e424f0c8851bebcd69c1b57fbb9e5e92f4e9ab1a0d29bb21ac2840561fe",
-    "Conformance.lean": "9ad9fb900fdd8a971940c94c2ec9390d8dba65a3d449470ff1b56ebdae1d0dc5",
+    "Conformance.lean": "1f3e3aa593a6c071378a3757d3630a7de511ebad12a2fa203fb51e838c2f9d73",
     "lean-toolchain": "582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a",
     "lakefile.toml": "657dceb33645c1ac4682aa1deb766a43918f14c5ac9017119a29f9ad90ec27ea",
-    "kernel.py": "d0336ce46b33d37205e2dee6315f567d9dd4b5da03375f3fabebf26cafd91308",
+    "kernel.py": "e090c3c0046959b49d2cd670c6a38989a1b00b2ec7f6725f7a932b3313aa0756",
     "adapter.py": "d482bf0ef6bdb8647ccebee403d66ad850e25df975d3f50ef6698d1aab3fbc63",
-    "tests/test_kernel.py": "e51550dd865df24ca2c886a1042fcaa5c3b1a13bdce6fb547834994b83668a07",
+    "tests/test_kernel.py": "5823ee24efebe0dc44f4f3cf6d16c576c382877bee530ab8fddb566f03f477c6",
     "tests/controls.py": "e761e930e1fe79b23b5dd5d77acce8434308a9d5010ff95a330980102fb4f6ff",
-    "verify.py": "246caebe0ee6702c5cffe2cfc27740f84e6818bd807ca464fb47b64e43896d1d",
+    "verify.py": "beb541faba4bfc6ad81262a88c68d4fb8357f04873de9f2900dcf14bbfe5bb95",
     "report.template.html": "0b9725d8188c79140dd7774b0c700a8f463b7649df3c16ac29c6bb255e91efb5"
   }
 }

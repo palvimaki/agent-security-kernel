@@ -4,6 +4,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import hmac
+import inspect
 import json
 import os
 import re
@@ -104,18 +105,36 @@ def can_view(label):
 
 
 def open_beneath(root, segments, flags=os.O_RDONLY, mode=0o600):
-    """Handler helper: open root/segments one level at a time and refuse every symlink."""
-    if canonical("/".join(segments)) != tuple(segments) or not segments:
+    """Handler helper: open root/segments one level at a time, refuse every symlink and every
+    step onto another device. A bind mount of the same device is not detected: the launcher
+    must keep leased subtrees free of bind mounts while leases are live."""
+    if not segments or canonical("/".join(segments)) != tuple(segments):
         raise ValueError("non-canonical path")
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
     try:
+        device = os.fstat(fd).st_dev
         for seg in segments[:-1]:
             nxt = os.open(seg, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
             os.close(fd)
             fd = nxt
-        return os.open(segments[-1], flags | os.O_NOFOLLOW, mode, dir_fd=fd)
+            if os.fstat(fd).st_dev != device:
+                raise OSError("path crosses a mount point")
+        out = os.open(segments[-1], flags | os.O_NOFOLLOW, mode, dir_fd=fd)
+        if os.fstat(out).st_dev != device:
+            os.close(out)
+            raise OSError("path crosses a mount point")
+        return out
     finally:
         os.close(fd)
+
+
+def two_argument(fn):
+    """Handlers are called as fn(body, path); refuse a callback that cannot accept that."""
+    try:
+        inspect.signature(fn).bind(b"", ())
+        return True
+    except (TypeError, ValueError):
+        return False
 
 
 def can_delegate(label):
@@ -192,7 +211,8 @@ class Broker:
                  bindings, workers=DEFAULT_WORKERS, readers=DEFAULT_READERS):
         if type(key) is not bytes or len(key) < 32:
             raise ValueError("a separate private key of at least 32 bytes is required")
-        if any(t not in CATALOG or not callable(fn) for t, fn in handlers.items()):
+        if any(t not in CATALOG or not callable(fn) or not two_argument(fn)
+               for t, fn in handlers.items()):
             raise ValueError("invalid endpoint registration")
         # Each reviewed adapter manifest identifies pinned inputs, destination and callback semantics.
         if set(bindings) != set(handlers) or any(type(v) is not str or
@@ -628,7 +648,8 @@ class Broker:
             if not can_view(label):
                 self.audit("deny-view", p)
                 return None
-            self.mark("agent", p, label, value)
+            # Join the label only: the worker's own captured bytes stay as they were (Lean `view`).
+            self.mark("agent", p, label, self.node("agent", p)["value"])
             self.audit("view", p, encoded([kind, name]).decode("ascii"))
             return value
 
@@ -651,10 +672,10 @@ class Broker:
                 if type(action) is not Action or not action.valid() or action.tool not in self.handlers:
                     self.audit("deny", p)
                     return False
+                path = canonical(action.target)
                 lease = self.decode(lease_token, "lease")
                 lease_ok = bool(lease and lease["holder"] == p and lease["tool"] == action.tool
-                                and in_scope(action.tool, canonical(lease["target"]),
-                                             canonical(action.target))
+                                and in_scope(action.tool, canonical(lease["target"]), path)
                                 and stamp < lease["expiry"])
                 gate = self.decode(gate_token, "gate") if gate_token is not None else None
                 gate_ok = None if gate_token is None else bool(
@@ -679,8 +700,7 @@ class Broker:
                 try:
                     try:
                         # The handler gets the canonical path below the endpoint root.
-                        result = self.handlers[action.tool](action.body,
-                                                            canonical(action.target)[1:])
+                        result = self.handlers[action.tool](action.body, path[1:])
                         success = type(result) is bytes and len(result) <= MAX
                     except Exception:
                         result, success = b"", False

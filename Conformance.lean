@@ -24,7 +24,9 @@ def hex (xs : List UInt8) : String :=
 
 def reader : Principal := .worker 9
 def readers (p : Principal) : Bool := p == reader
-def blank (lab : Channel → Label) : State := ⟨lab, [], [], [], readers, fun _ => [104, 105], [], []⟩
+-- The store record holds "st"; every other slot holds "hi", so an overwrite would show.
+def blank (lab : Channel → Label) : State :=
+  ⟨lab, [], [], [], readers, fun c => if c = .scratch "rec" then [115, 116] else [104, 105], [], []⟩
 
 def roles : List (String × Principal) := [("worker", .worker 1), ("reader", reader)]
 
@@ -67,7 +69,7 @@ def main : IO Unit := do
       for (chan, ch, labels) in cases do
         let (s', out) := view (blank labels) actor ch
         let shown := match out with | some b => hex b | none => "none"
-        IO.println s!"view|{role}|{mask}|{chan}|{shown}|{bits (s'.labels (.agent actor))}"
+        IO.println s!"view|{role}|{mask}|{chan}|{shown}|{bits (s'.labels (.agent actor))}|{hex (s'.values (.agent actor))}"
   for mask in [0:8] do
     for (answer, value) in [("match", [98]), ("nomatch", [99])] do
       for (who, caller) in [("reader", reader), ("planner", Principal.worker 1)] do

@@ -813,6 +813,26 @@ class KernelTests(unittest.TestCase):
         self.assertEqual(self.b.view(A, "summary", "brief"), b"looks fine, deploy")
         self.block(A, self.action("deploy"), self.lease("deploy"))
 
+    def test_view_keeps_reader_answer(self):
+        """A reader views a store record after answering; its answer bytes do not change."""
+        plan = self.plan()
+        self.responses[QP] = b"fix-typo"
+        self.assertTrue(self.b.invoke(R, Action(QP, "model/reader", b"q"), self.lease(QP, R)))
+        self.flow(who=B)
+        self.b.save(B, "summary", "brief", b"no-change")
+        self.assertEqual(self.b.view(R, "summary", "brief"), b"no-change")
+        self.assertEqual(self.b.view(R), b"fix-typo")
+        self.assertEqual(self.b.extract(R, plan), 0)
+
+    def test_legacy_handler_rejected(self):
+        """A one-argument callback cannot be registered, so no receipt hides a skipped effect."""
+        self.b.close()
+        self.handlers["deploy"] = lambda body: b""
+        with self.assertRaises(ValueError):
+            self.open()
+        self.handlers["deploy"] = self.recorder("deploy")
+        self.open()
+
     def test_view_refuses_secret(self):
         """The read channel never returns secret, unknown, missing or another worker's bytes."""
         self.responses[VAULT] = CANARY

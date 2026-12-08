@@ -135,19 +135,21 @@ def replay_invoke(case, role, mask, name, target, lease_mode, gate_mode):
 
 def replay_view(case, role, mask, chan):
     b, actor = case.b, ACTORS[role]
+    b.observe(actor, "operator", b"hi")
     if chan == "own":
         case.label(actor, mask)
         out = b.view(actor)
     elif chan == "store":
         case.label("worker-b", mask)
-        b.save("worker-b", "scratch", "rec", b"hi")
+        b.save("worker-b", "scratch", "rec", b"st")
         out = b.view(actor, "scratch", "rec")
     elif chan == "missing":
         out = b.view(actor, "scratch", "missing")
     else:
         case.label("worker-b", mask)
         out = b.view(actor, "agent", "worker-b")
-    return ("none" if out is None else out.hex()) + "|" + str(int(b.node("agent", actor)["label"]))
+    row = b.node("agent", actor)
+    return ("none" if out is None else out.hex()) + f"|{int(row['label'])}|{row['value'].hex()}"
 
 
 def replay_extract(case, mask, answer, who, prior):

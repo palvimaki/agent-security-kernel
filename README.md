@@ -79,7 +79,7 @@ For a five-step outline of how to wire this pattern into an existing agent harne
 
 ## Assurance boundary
 
-The machine proof assumes complete mediation. Workers must have no direct shell, raw network, stdout forwarding, vault access, writable broker directory, provider-side tools or access to other workers' sessions. Trusted source connectors classify bytes before use. Mixed or unclassified tool results require conservative labels. Subtree handlers must open paths with `open_beneath` (or an equivalent no-follow walk) under a root that the worker cannot change. Shell callbacks must be hermetic, have explicitly public results, and accept no command text. Any endpoint that might return a secret needs a secret-result contract. Shared mutable worktrees, branches and deploy inputs need immutable snapshots or provenance checks before dispatch.
+The machine proof assumes complete mediation. Workers must have no direct shell, raw network, stdout forwarding, vault access, writable broker directory, provider-side tools or access to other workers' sessions. Trusted source connectors classify bytes before use. Mixed or unclassified tool results require conservative labels. Subtree handlers must open paths with `open_beneath` (or an equivalent no-follow, no-mount-crossing walk) under a root that the worker cannot change and that holds no bind mounts. Shell callbacks must be hermetic, have explicitly public results, and accept no command text. Any endpoint that might return a secret needs a secret-result contract. Shared mutable worktrees, branches and deploy inputs need immutable snapshots or provenance checks before dispatch.
 
 The SQLite directory, including its owner lock and journal, requires private host permissions. Data at rest includes secret values. OS isolation, cryptography, key custody, authenticated human identity, correct labeling, backend behavior and absence of hidden channels are assumptions. Time, response counts, refusal patterns, termination, resource exhaustion and microarchitectural channels fall outside the proof. Unkeyed in-place edits to SQLite tables are rejected by `verify_audit()`, while a party that controls storage can still roll back the entire database to an earlier committed snapshot unless `broker.audit_head()` is anchored externally. A local reserve and a remote effect cannot be made atomically exactly-once by this wrapper.
 
@@ -95,13 +95,13 @@ What Stage 2 still does not solve:
 
 - An attacker who controls the reader's input can choose any one of the planner's options. Planners must commit only options that are safe to take in every case.
 - Labels stay sticky per worker. A planner that views raw untrusted bytes becomes tainted, as in Stage 1.
-- Path confinement is proved lexically. Symlink and mount safety depend on handlers that use `open_beneath` on a root the worker cannot change; the tests check this helper, the proofs do not model a filesystem.
+- Path confinement is proved lexically. `open_beneath` refuses symlinks and steps onto another device, but it cannot see a bind mount of the same device: the launcher must keep leased subtrees free of bind mounts and keep the root out of worker control. The tests check this helper; the proofs do not model a filesystem.
 - Secrets still cannot reach any worker. Opaque secret handles that the host injects at an approved destination remain future work.
 - Databases from Stage 1 do not open under the Stage 2 schema.
 
 ## Verification status
 
-Local verification checks 30 core named Lean theorems with 0 `sorry` and only standard Lean axioms (`propext`, `Classical.choice`, `Quot.sound`), and matches 4,976 real SQLite broker states against the Lean model (4,800 calls with 47 dispatches, 64 views with 8 returns, 64 reader answers with 2 releases, 48 plan commits with 1 acceptance). All 70 adversarial, tampering, concurrency, endorsement-guard, crash-recovery, scope, Dual-LLM and read-channel scenarios pass. Each weakened check is caught: integrity 12 assertion failures, secrecy 6, scope 5, reader role 2, answer secrecy 1, read channel 1. The differential replay also fails on each Stage 2 weakening.
+Local verification checks 30 core named Lean theorems with 0 `sorry` and only standard Lean axioms (`propext`, `Classical.choice`, `Quot.sound`), and matches 4,976 real SQLite broker states against the Lean model (4,800 calls with 47 dispatches, 64 views with 8 returns, 64 reader answers with 2 releases, 48 plan commits with 1 acceptance). All 72 adversarial, tampering, concurrency, endorsement-guard, crash-recovery, scope, Dual-LLM and read-channel scenarios pass. Each weakened check is caught: integrity 12 assertion failures, secrecy 6, scope 5, reader role 2, answer secrecy 1, read channel 1. The differential replay also fails on each Stage 2 weakening.
 
 ## License
 

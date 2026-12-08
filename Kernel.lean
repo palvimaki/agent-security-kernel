@@ -185,13 +185,18 @@ def stage (s : State) (p : Principal) (g : Presented) (t : Tool) : State :=
 def clearAnswer (s : State) (r : Principal) : Channel → List UInt8 :=
   fun c => if c = .agent r then [] else s.values c
 
+-- A plan is pending until the broker records its one released answer.
+def pending (s : State) (r : Principal) : Bool :=
+  s.plans.any fun q => q.reader == r && !(s.choices.any fun c => c.1 == q.id)
+
 -- Dual-LLM split. A clean, non-reader planner commits a short list of non-empty options for one
--- reader. The reader must answer after the commit.
+-- reader that has no other pending plan. The reader must answer after the commit.
 def commit (s : State) (p : Principal) (pl : Plan) : Option State :=
   if active p && !s.readers p && s.readers pl.reader && pl.owner == p &&
      s.labels (.agent p) == clean && !pl.options.isEmpty && decide (pl.options.length ≤ 16) &&
      pl.options.all (fun o => !o.isEmpty && decide (o.length ≤ 1024)) &&
-     !(s.plans.any fun q => q.id == pl.id) then
+     !(s.plans.any fun q => q.id == pl.id) && !(s.choices.any fun c => c.1 == pl.id) &&
+     !pending s pl.reader then
     some {s with plans := pl :: s.plans, values := clearAnswer s pl.reader}
   else none
 
@@ -211,6 +216,10 @@ def extract (s : State) (r : Principal) (id : Nat) : Option (State × Nat) :=
       (firstIndex (s.values (.agent r)) pl.options).map
         fun i => ({s with choices := (id, i) :: s.choices, values := clearAnswer s r}, i)
     else none
+
+-- The broker captures a reader's result bytes (for example a quarantined model answer).
+def capture (s : State) (r : Principal) (bytes : List UInt8) : State :=
+  {s with values := fun c => if c = .agent r then bytes else s.values c}
 
 -- Mediated read channel. A worker sees bytes only through the broker, only from its own slot or
 -- a store record, never from a secret or unknown record, and takes the record's label first.
@@ -239,6 +248,7 @@ inductive Step : State → State → Prop where
       Step s {s with gates := g :: s.gates}
   | commit {s p pl s'} (ok : commit s p pl = some s') : Step s s'
   | extract {s r id s' i} (ok : extract s r id = some (s', i)) : Step s s'
+  | capture (s r bytes) : Step s (capture s r bytes)
   | deny (s) : Step s s
 
 inductive Steps : State → State → Prop where
@@ -281,7 +291,8 @@ private theorem markMonotone (s dst v ch) : Flows (s.labels ch) ((mark s dst v).
 private theorem commitFrame {s p pl s'} (h : commit s p pl = some s') :
     s' = {s with plans := pl :: s.plans, values := clearAnswer s pl.reader} ∧
       s.labels (.agent p) = clean ∧ pl.owner = p ∧ s.readers p = false ∧
-      (s.plans.any fun q => q.id == pl.id) = false ∧ (∀ o ∈ pl.options, o ≠ []) := by
+      (s.plans.any fun q => q.id == pl.id) = false ∧ (∀ o ∈ pl.options, o ≠ []) ∧
+      s.readers pl.reader = true ∧ (s.choices.any fun c => c.1 == pl.id) = false := by
   unfold commit at h
   split at h
   · rename_i cond
@@ -289,8 +300,8 @@ private theorem commitFrame {s p pl s'} (h : commit s p pl = some s') :
     subst h
     simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true,
                decide_eq_true_eq, Bool.not_eq_eq_eq_not, Bool.not_true] at cond
-    refine ⟨rfl, by grind, by grind, by grind, by grind, fun o ho => ?_⟩
-    have := cond.1.2 o ho
+    refine ⟨rfl, by grind, by grind, by grind, by grind, fun o ho => ?_, by grind, by grind⟩
+    have := cond.1.1.1.2 o ho
     intro hnil
     simp [hnil] at this
   · contradiction
@@ -341,6 +352,7 @@ theorem stepMonotone {s s'} (h : Step s s') (ch) : Flows (s.labels ch) (s'.label
   | extract ok =>
     obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := extractFrame ok
     apply flows_refl
+  | capture => apply flows_refl
   | deny => apply flows_refl
 
 theorem multiHopConfinement {s a t b} (h : Path s a t b) : Flows (s.labels a) (t.labels b) := by
@@ -376,7 +388,7 @@ theorem causalSecretConfinement {s src u p} (path : Path s src u (.agent p))
 
 private theorem spentMonotone {s t} (h : Step s t) {i} (old : i ∈ s.spent) : i ∈ t.spent := by
   cases h with
-  | ingest | transfer | delegate | endorse | deny => exact old
+  | ingest | transfer | delegate | endorse | capture | deny => exact old
   | @invoke s p a n l g t ok tool => cases g <;> simp_all [stage, mark]
   | commit ok =>
     obtain ⟨rfl, _⟩ := commitFrame ok
@@ -428,7 +440,7 @@ theorem delegatedAuthorityAttenuation {roots s₀ s}
   | refl => exact hinit
   | next _ st ih =>
     cases st with
-    | ingest | transfer | invoke | endorse | deny => exact ih
+    | ingest | transfer | invoke | endorse | capture | deny => exact ih
     | commit ok =>
       obtain ⟨rfl, _⟩ := commitFrame ok
       exact ih
@@ -530,7 +542,7 @@ theorem commitRequiresClean {s p pl s'} (h : commit s p pl = some s') :
 -- An answer given before a commit cannot be released for it: the reader must answer again.
 theorem freshAnswerRequired {s p pl s₁} (hc : commit s p pl = some s₁) (r) :
     extract s₁ r pl.id = none := by
-  obtain ⟨rfl, _, _, _, _, hne⟩ := commitFrame hc
+  obtain ⟨rfl, _, _, _, _, hne, _⟩ := commitFrame hc
   cases hx : extract {s with plans := pl :: s.plans, values := clearAnswer s pl.reader} r pl.id with
   | none => rfl
   | some res =>
@@ -545,7 +557,7 @@ theorem freshAnswerRequired {s p pl s₁} (hc : commit s p pl = some s₁) (r) :
 private theorem stepKeepsPlan {s t} (h : Step s t) {id pl}
     (hf : s.plans.find? (·.id == id) = some pl) : t.plans.find? (·.id == id) = some pl := by
   cases h with
-  | ingest | transfer | delegate | endorse | deny => exact hf
+  | ingest | transfer | delegate | endorse | capture | deny => exact hf
   | invoke => exact hf
   | extract ok =>
     obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := extractFrame ok
@@ -616,6 +628,39 @@ theorem dualLLMPlannerClean {s p pl s₁ s₂ r s₃ i} (hc : commit s p pl = so
   simp only [Option.some.injEq] at hfind
   subst hfind
   exact ⟨hclean, rfl, hreader, firstIndex_spec hidx⟩
+
+private theorem firstIndex_complete {α : Type} [DecidableEq α] {x : α} :
+    ∀ {xs : List α}, x ∈ xs → ∃ i, firstIndex x xs = some i
+  | [], h => by simp at h
+  | y :: ys, h => by
+    unfold firstIndex
+    split
+    · exact ⟨0, rfl⟩
+    · rename_i hy
+      have hmem : x ∈ ys := by
+        rcases List.mem_cons.mp h with h | h
+        · exact absurd h.symm hy
+        · exact h
+      obtain ⟨i, hi⟩ := firstIndex_complete hmem
+      exact ⟨i + 1, by simp [hi]⟩
+
+-- The split is usable: after a commit, the reader answers with any committed option and the
+-- broker releases that option's index for the same plan.
+theorem commitAnswerRelease {s p pl s₁ o} (hc : commit s p pl = some s₁) (ho : o ∈ pl.options)
+    (hs : (s.labels (.agent pl.reader)).secret = false)
+    (hu : (s.labels (.agent pl.reader)).unknown = false) :
+    Steps s₁ (capture s₁ pl.reader o) ∧
+      ∃ s₂ i, extract (capture s₁ pl.reader o) pl.reader pl.id = some (s₂, i) ∧
+        pl.options[i]? = some o := by
+  obtain ⟨rfl, _, _, _, _, _, hrd, hch⟩ := commitFrame hc
+  refine ⟨.next (.refl _) (.capture _ _ _), ?_⟩
+  obtain ⟨i, hi⟩ := firstIndex_complete ho
+  obtain ⟨hlt, hget⟩ := firstIndex_spec hi
+  let s₁ : State := {s with plans := pl :: s.plans, values := clearAnswer s pl.reader}
+  let c := capture s₁ pl.reader o
+  let s₂ : State := {c with choices := (pl.id, i) :: s.choices, values := clearAnswer c pl.reader}
+  refine ⟨s₂, i, ?_, by simp [hlt, hget]⟩
+  simp [s₂, c, s₁, extract, capture, hrd, hs, hu, hch, hi]
 
 -- Stage 2 mediated read theorems.
 
@@ -720,6 +765,7 @@ end Broker
 #print axioms Broker.endorseRefusesReader
 #print axioms Broker.commitRequiresClean
 #print axioms Broker.freshAnswerRequired
+#print axioms Broker.commitAnswerRelease
 #print axioms Broker.extractBounded
 #print axioms Broker.extractPreservesAuthority
 #print axioms Broker.extractRefusesSecretOrUnknown

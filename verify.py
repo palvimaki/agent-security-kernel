@@ -40,7 +40,7 @@ endorseSoundness endorseRefusesSecretOrUnknown effectRequiresAuthorization
 authorizedPathConfined noTraversal attenuatedPathWithinRoot readerCannotDelegate
 readerNoSideEffects quarantineReaderOnly endorseRefusesReader commitRequiresClean
 extractBounded extractPreservesAuthority extractRefusesSecretOrUnknown extractOnce
-dualLLMPlannerClean freshAnswerRequired viewConfinement viewRefusesSecretOrUnknown
+dualLLMPlannerClean freshAnswerRequired commitAnswerRelease viewConfinement viewRefusesSecretOrUnknown
 viewStep""".split()
 INPUTS = ("Kernel.lean", "Conformance.lean", "lean-toolchain", "lakefile.toml", "kernel.py",
           "adapter.py", "tests/test_kernel.py", "tests/controls.py", "verify.py",
@@ -165,15 +165,17 @@ def replay_extract(case, mask, answer, who, prior):
     return "none" if out is None else str(out)
 
 
-def replay_commit(case, role, mask, opts):
+def replay_commit(case, role, mask, opts, prior):
     actor = ACTORS[role]
+    if prior == "pending" and case.b.commit_plan("worker-b", "reader-a", [b"a"]) is None:
+        raise RuntimeError("Setup commit failed")
     case.label(actor, mask)
     options = {"ok": [b"a", b"b"], "empty": [], "many": [b"a"] * 17, "blank": [b"a", b""]}[opts]
     return "true" if case.b.commit_plan(actor, "reader-a", options) is not None else "false"
 
 
 REPLAY = {"invoke": (replay_invoke, 6), "view": (replay_view, 3), "extract": (replay_extract, 4),
-          "commit": (replay_commit, 3)}
+          "commit": (replay_commit, 4)}
 
 
 def conformance(build):
@@ -199,7 +201,7 @@ def conformance(build):
         positive[kind] = positive.get(kind, 0) + (decision not in ("false", "none")
                                                   and not decision.startswith("none|"))
     expected = {"invoke": 2 * 8 * len(CATALOG) * len(LEASE_MODES) * len(GATE_MODES),
-                "view": 64, "extract": 64, "commit": 64}
+                "view": 64, "extract": 64, "commit": 128}
     if counts != expected or any(not 0 < positive[k] < counts[k] for k in expected):
         raise RuntimeError("Registry, coverage or positive controls differ")
     total = sum(counts.values())

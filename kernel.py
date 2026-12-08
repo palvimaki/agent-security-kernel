@@ -120,14 +120,19 @@ def open_beneath(root, segments, flags=os.O_RDONLY, mode=0o600):
             fd = nxt
             if os.fstat(fd).st_dev != device:
                 raise OSError("path crosses a mount point")
-        # Truncate only after the checks. A second hard link could name a file outside the scope.
-        out = os.open(segments[-1], (flags & ~os.O_TRUNC) | os.O_NOFOLLOW, mode, dir_fd=fd)
-        st = os.fstat(out)
-        if st.st_dev != device or (stat.S_ISREG(st.st_mode) and st.st_nlink > 1):
+        # Open without blocking (a FIFO must not stall the callback) and truncate only after the
+        # checks: only one-link regular files on the root device qualify.
+        out = os.open(segments[-1], (flags & ~os.O_TRUNC) | os.O_NOFOLLOW | os.O_NONBLOCK, mode,
+                      dir_fd=fd)
+        try:
+            st = os.fstat(out)
+            if st.st_dev != device or not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+                raise OSError("not a single-link regular file on the root device")
+            if flags & os.O_TRUNC:
+                os.ftruncate(out, 0)
+        except BaseException:
             os.close(out)
-            raise OSError("path crosses a mount point or has another hard link")
-        if flags & os.O_TRUNC:
-            os.ftruncate(out, 0)
+            raise
         return out
     finally:
         os.close(fd)
@@ -600,11 +605,15 @@ class Broker:
             return self.issue("gate", p, action.tool, action.target, expiry, lease["id"], self.action_tag(action))
 
     def commit_plan(self, p, reader, options):
-        """Host-mediated. A clean planner fixes the only answers its quarantined reader can give."""
+        """Host-mediated. A clean planner fixes the only answers its quarantined reader can give.
+        A reader has at most one pending plan, so an answer can belong to one plan only."""
         self.check_actor(p)
         self.check_actor(reader)
         with self.tx():
-            if (p in self.readers or reader not in self.readers
+            pending = self.db.execute(
+                "SELECT 1 FROM plans WHERE reader=? AND id NOT IN (SELECT id FROM choices)",
+                (reader,)).fetchone()
+            if (p in self.readers or reader not in self.readers or pending
                     or self.node("agent", p)["label"] != Label.CLEAN
                     or type(options) not in (list, tuple) or not 0 < len(options) <= MAX_OPTIONS
                     or any(type(o) is not bytes or not 0 < len(o) <= MAX_OPTION for o in options)):
@@ -629,11 +638,11 @@ class Broker:
             done = row and self.db.execute("SELECT 1 FROM choices WHERE id=?", (plan,)).fetchone()
             ok = (row and row["reader"] == reader and reader in self.readers and not done
                   and can_extract(label))
-            options = [bytes.fromhex(o) for o in json.loads(row["options"])] if ok else []
-            if value not in options:
+            options = json.loads(row["options"]) if ok else []
+            if value.hex() not in options:
                 self.audit("deny-extract", reader)
                 return None
-            idx = options.index(value)
+            idx = options.index(value.hex())
             self.db.execute("INSERT INTO choices VALUES (?,?,?)",
                             (plan, idx, self._choice_tag(plan, idx)))
             self.mark("agent", reader, Label.CLEAN, b"")  # one answer, one plan

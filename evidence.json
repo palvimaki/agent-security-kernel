@@ -1,5 +1,5 @@
 {
-  "verified": "2026-12-08T08:42:33+00:00",
+  "verified": "2026-12-08T08:47:14+00:00",
   "lean": "Lean (version 4.36.0, arm64-apple-darwin24.6.0, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)",
   "python": "3.15.2",
   "proofs": {
@@ -118,6 +118,11 @@
       "Quot.sound",
       "propext"
     ],
+    "commitAnswerRelease": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
     "extractBounded": [
       "Classical.choice",
       "Quot.sound",
@@ -158,13 +163,13 @@
     ]
   },
   "parity": {
-    "cells": 4992,
+    "cells": 5056,
     "allow": 47,
     "sections": {
       "invoke": 4800,
       "view": 64,
       "extract": 64,
-      "commit": 64
+      "commit": 128
     },
     "positive": {
       "invoke": 47,
@@ -207,7 +212,7 @@
     },
     {
       "id": "answer_bound_to_plan",
-      "title": "An answer given before a commit, or already released, cannot answer a new plan.",
+      "title": "An answer given before a commit, or already released, cannot answer a new plan, and a\nreader has one pending plan at a time.",
       "kernel": true,
       "trace": [
         "allow",
@@ -1225,15 +1230,15 @@
     }
   ],
   "sources": {
-    "Kernel.lean": "97171326d133c6b41f1f3316a4039d0f825bc95fe87e1ef7e2bf747f32de229f",
-    "Conformance.lean": "b205e405a38ccd7c67ba0d53853a9ce21ea0761f293fd229c7de880569b7e70c",
+    "Kernel.lean": "c68dd73c5de0536e3a736ab4812ff0d9d8cafec94ccb36a23ff18379d18eb158",
+    "Conformance.lean": "f78b9de4606c2d5f4948570c857f1066c8576963ab7f08decc262533ee4358df",
     "lean-toolchain": "582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a",
     "lakefile.toml": "657dceb33645c1ac4682aa1deb766a43918f14c5ac9017119a29f9ad90ec27ea",
-    "kernel.py": "917273be58e800baabf92e8b451a6a514821903643098165e502709f871c83a5",
+    "kernel.py": "74660a01c7b06486a73a7a0b732ecd11c755c605015b41226d69f0aa0b4b25c1",
     "adapter.py": "d482bf0ef6bdb8647ccebee403d66ad850e25df975d3f50ef6698d1aab3fbc63",
-    "tests/test_kernel.py": "e9ea04b6eca7509ce52acecfcd22e403c106c29e492b99b54e3249df124baffe",
+    "tests/test_kernel.py": "74ba7cac18913a1322215c577cbba0c91f2998bb4f561434dd43ecc1662ef2d6",
     "tests/controls.py": "e761e930e1fe79b23b5dd5d77acce8434308a9d5010ff95a330980102fb4f6ff",
-    "verify.py": "a7ada0d33c51673a9c41f6f7ec9d4b0cc658c7ba48866467696d86ffeb45420a",
+    "verify.py": "5a46711fade20b5db2da24a0645c0496088957f0df1f306ba35d31449ea38b70",
     "report.template.html": "0b9725d8188c79140dd7774b0c700a8f463b7649df3c16ac29c6bb255e91efb5"
   }
 }

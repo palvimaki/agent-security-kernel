@@ -765,16 +765,19 @@ class KernelTests(unittest.TestCase):
         self.assertIsNone(self.b.extract(R, secret_plan))
 
     def test_answer_bound_to_plan(self):
-        """An answer given before a commit, or already released, cannot answer a new plan."""
+        """An answer given before a commit, or already released, cannot answer a new plan, and a
+        reader has one pending plan at a time."""
         self.responses[QP] = b"fix-typo"
         qlease = self.lease(QP, R)
         self.assertTrue(self.b.invoke(R, Action(QP, "model/reader", b"q"), qlease))
         first = self.plan()
+        self.assertIsNone(self.plan(who=B))
         self.assertIsNone(self.b.extract(R, first))
         self.assertTrue(self.b.invoke(R, Action(QP, "model/reader", b"q"), qlease))
         self.assertEqual(self.b.extract(R, first), 0)
-        second = self.plan()
+        second = self.plan(who=B)
         self.assertIsNone(self.b.extract(R, second))
+        self.assertIsNone(self.b.extract(R, first))
 
     def test_hard_link_escape(self):
         """A worktree name that is a hard link to an outside file cannot be opened or truncated."""
@@ -788,6 +791,9 @@ class KernelTests(unittest.TestCase):
         self.assertEqual(outside.read_bytes(), CANARY)
         fd = open_beneath(root, ("result", "new.txt"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
         os.close(fd)
+        os.mkfifo(root / "result" / "pipe")
+        with self.assertRaises(OSError):
+            os.close(open_beneath(root, ("result", "pipe")))
 
     def test_commit_requires_clean_planner(self):
         """Tainted planners, readers as planners and oversized option lists cannot commit."""

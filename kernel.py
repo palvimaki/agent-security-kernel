@@ -640,11 +640,12 @@ class Broker:
             done = row and self.db.execute("SELECT 1 FROM choices WHERE id=?", (plan,)).fetchone()
             ok = (row and row["reader"] == reader and reader in self.readers and not done
                   and can_extract(label))
-            options = json.loads(row["options"]) if ok else []
-            if value.hex() not in options:
+            wanted = value.hex()
+            idx = next((i for i, o in enumerate(json.loads(row["options"])) if o == wanted),
+                       None) if ok else None
+            if idx is None:
                 self.audit("deny-extract", reader)
                 return None
-            idx = options.index(value.hex())
             self.db.execute("INSERT INTO choices VALUES (?,?,?)",
                             (plan, idx, self._choice_tag(plan, idx)))
             self.mark("answer", reader, Label.CLEAN, b"")  # one answer, one plan
@@ -710,7 +711,8 @@ class Broker:
                     self.db.execute("INSERT INTO spent VALUES (?,?)",
                                     (gate["id"], self._spent_tag(gate["id"])))
                 ep = CATALOG[action.tool]
-                self.mark("agent", p, ep.result, b"")
+                # A quarantined model call keeps the reader's input bytes; others clear them.
+                self.mark("agent", p, ep.result, value if action.tool == "quarantine.prompt" else b"")
                 ref = encoded([lease["id"], gate["id"] if gate else "", action.tool, action.target,
                                self.action_tag(action), secrets.token_hex(8)]).decode("ascii")
                 self.audit("reserve", p, ref)
@@ -730,10 +732,14 @@ class Broker:
                     # Only endpoints explicitly declared to return data may pass non-empty bytes.
                     if success and not ep.returns and result:
                         success = False
-                    self.mark("agent", p, ep.result if success else Label.UNKNOWN, result if success else b"")
                     if success and action.tool == "quarantine.prompt":
-                        # The answer slot is separate from the reader's input (Lean `Step.answer`).
+                        # The answer goes only to the answer slot; the reader keeps its input
+                        # bytes and takes the result label (Lean `Step.answer`).
+                        self.mark("agent", p, ep.result, self.node("agent", p)["value"])
                         self.mark("answer", p, ep.result, result)
+                    else:
+                        self.mark("agent", p, ep.result if success else Label.UNKNOWN,
+                                  result if success else b"")
                     self.audit("returned", p, ref)
             except BaseException:
                 self.busy = False

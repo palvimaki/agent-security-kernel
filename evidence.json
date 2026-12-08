@@ -1,5 +1,5 @@
 {
-  "verified": "2026-12-08T08:52:51+00:00",
+  "verified": "2026-12-08T08:56:33+00:00",
   "lean": "Lean (version 4.36.0, arm64-apple-darwin24.6.0, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)",
   "python": "3.15.2",
   "proofs": {
@@ -1235,14 +1235,14 @@
   ],
   "sources": {
     "Kernel.lean": "439cd494fcd54b980e571d1d095ceb9bc379577fc4189597951afc7ba0ef4c3b",
-    "Conformance.lean": "9532e7b1593933cca456bd34d81cb6f6ded7f9ef1c797c2de9980bf8afbf329c",
+    "Conformance.lean": "ab03172664ab965f6de214ce0b39a1e91d35f8727d0cdd6e5875a95f62c05265",
     "lean-toolchain": "582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a",
     "lakefile.toml": "657dceb33645c1ac4682aa1deb766a43918f14c5ac9017119a29f9ad90ec27ea",
-    "kernel.py": "f04f421fe6f05074d632bd6006ff7d4712d7b847e9051b670b308e0c9ff29ffc",
+    "kernel.py": "b8f026562285fe0dcdd8a851063c14a43facfca6c29d8dc9a4ecfabc732bb9d5",
     "adapter.py": "d482bf0ef6bdb8647ccebee403d66ad850e25df975d3f50ef6698d1aab3fbc63",
-    "tests/test_kernel.py": "663772bd9d62a3d4e72cdbd630858d0e3b225352bac1d8d7cc51fceb1d669a31",
+    "tests/test_kernel.py": "4bb2cc4980224aca151e1c7585046e95817e2bfd9ff45762d5a02e772c1118ce",
     "tests/controls.py": "e761e930e1fe79b23b5dd5d77acce8434308a9d5010ff95a330980102fb4f6ff",
-    "verify.py": "02ac655a9e9523f32c2f08a22508e254cb7e67384d8e52ac6c7e154f86fef93d",
+    "verify.py": "8fcee2f97165ece41954e84f7e1e6ae40af1d710c5930395b67d89e1348932af",
     "report.template.html": "0b9725d8188c79140dd7774b0c700a8f463b7649df3c16ac29c6bb255e91efb5"
   }
 }

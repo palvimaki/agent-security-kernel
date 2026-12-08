@@ -728,6 +728,7 @@ class KernelTests(unittest.TestCase):
         self.responses[QP] = b"fix-typo"
         self.assertTrue(self.b.invoke(R, Action(QP, "model/reader", b"classify the email"),
                                       self.lease(QP, R)))
+        self.assertEqual(self.b.view(R), email)
         self.assertEqual(self.b.extract(R, plan), 0)
         self.assertEqual(self.b.node("agent", A)["label"], Label.CLEAN)
         self.assertTrue(self.b.invoke(A, self.action("prompt.send", b"choice 0"), self.lease("prompt.send")))
@@ -863,7 +864,6 @@ class KernelTests(unittest.TestCase):
         self.flow(who=B)
         self.b.save(B, "summary", "brief", b"no-change")
         self.assertEqual(self.b.view(R, "summary", "brief"), b"no-change")
-        self.assertEqual(self.b.view(R), b"fix-typo")
         self.assertEqual(self.b.extract(R, plan), 0)
 
     def test_legacy_handler_rejected(self):

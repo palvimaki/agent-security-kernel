@@ -76,7 +76,9 @@ def main : IO Unit := do
       for (who, caller) in [("reader", reader), ("planner", Principal.worker 1)] do
         for (prior, choices) in [("fresh", []), ("used", [(7, 0)])] do
           let pl : Plan := ⟨7, .worker 1, reader, [[97], [98]]⟩
-          let s : State := {blank (fun c => if c = .agent reader then labelOf mask else clean) with
+          -- The answer call that fills the slot adds TAINT to the reader.
+          let lab := join (labelOf mask) ⟨true, false, false⟩
+          let s : State := {blank (fun c => if c = .agent reader then lab else clean) with
             plans := [pl], choices := choices,
             values := fun c => if c = .answer reader then value else []}
           let shown := match extract s caller 7 with | some (_, i) => toString i | none => "none"

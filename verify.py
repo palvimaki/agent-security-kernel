@@ -168,6 +168,9 @@ def replay_extract(case, mask, answer, who, prior):
     if not b.invoke("reader-a", ask, lease):
         raise RuntimeError("Setup answer failed")
     case.label("reader-a", mask)
+    # The answer call itself adds TAINT, so the replayed reader label is mask | TAINT.
+    if b.node("agent", "reader-a")["label"] != mask | Label.TAINT:
+        raise RuntimeError("Reader label setup differs")
     out = b.extract("reader-a" if who == "reader" else "worker-a", plan)
     return "none" if out is None else str(out)
 

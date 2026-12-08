@@ -40,7 +40,8 @@ endorseSoundness endorseRefusesSecretOrUnknown effectRequiresAuthorization
 authorizedPathConfined noTraversal attenuatedPathWithinRoot readerCannotDelegate
 readerNoSideEffects quarantineReaderOnly endorseRefusesReader commitRequiresClean
 extractBounded extractPreservesAuthority extractRefusesSecretOrUnknown extractOnce
-dualLLMPlannerClean viewConfinement viewRefusesSecretOrUnknown viewStep""".split()
+dualLLMPlannerClean freshAnswerRequired viewConfinement viewRefusesSecretOrUnknown
+viewStep""".split()
 INPUTS = ("Kernel.lean", "Conformance.lean", "lean-toolchain", "lakefile.toml", "kernel.py",
           "adapter.py", "tests/test_kernel.py", "tests/controls.py", "verify.py",
           "report.template.html")
@@ -167,7 +168,7 @@ def replay_extract(case, mask, answer, who, prior):
 def replay_commit(case, role, mask, opts):
     actor = ACTORS[role]
     case.label(actor, mask)
-    options = {"ok": [b"a", b"b"], "empty": [], "many": [b"a"] * 17}[opts]
+    options = {"ok": [b"a", b"b"], "empty": [], "many": [b"a"] * 17, "blank": [b"a", b""]}[opts]
     return "true" if case.b.commit_plan(actor, "reader-a", options) is not None else "false"
 
 
@@ -198,7 +199,7 @@ def conformance(build):
         positive[kind] = positive.get(kind, 0) + (decision not in ("false", "none")
                                                   and not decision.startswith("none|"))
     expected = {"invoke": 2 * 8 * len(CATALOG) * len(LEASE_MODES) * len(GATE_MODES),
-                "view": 64, "extract": 64, "commit": 48}
+                "view": 64, "extract": 64, "commit": 64}
     if counts != expected or any(not 0 < positive[k] < counts[k] for k in expected):
         raise RuntimeError("Registry, coverage or positive controls differ")
     total = sum(counts.values())

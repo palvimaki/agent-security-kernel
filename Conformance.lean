@@ -5,7 +5,7 @@ open Broker
 --   invoke  2 roles x 8 labels x 10 endpoints x 6 lease/scope cases x 5 gate cases = 4,800
 --   view    2 roles x 8 labels x 4 channels                                       =    64
 --   extract 8 labels x 2 answers x 2 callers x 2 histories                         =    64
---   commit  2 roles x 8 labels x 3 option lists                                    =    48
+--   commit  2 roles x 8 labels x 4 option lists                                    =    64
 
 def defaultScope : String → List String
   | "workspace.read" => ["workspace", "input"] | "worktree.write" => ["worktree", "result"]
@@ -83,7 +83,7 @@ def main : IO Unit := do
   for (role, actor) in roles do
     for mask in [0:8] do
       for (optTag, opts) in [("ok", [[97], [98]]), ("empty", []),
-          ("many", List.replicate 17 [97])] do
+          ("many", List.replicate 17 [97]), ("blank", [[97], []])] do
         let s := blank (fun c => if c = .agent actor then labelOf mask else clean)
         let ok := (commit s actor ⟨7, actor, reader, opts⟩).isSome
         IO.println s!"commit|{role}|{mask}|{optTag}|{ok}"

@@ -181,12 +181,18 @@ def stage (s : State) (p : Principal) (g : Presented) (t : Tool) : State :=
   {mark s (.agent p) (resultLabel t) with spent := match g with
     | .signed token => token.serial :: s.spent | _ => s.spent}
 
--- Dual-LLM split. A clean, non-reader planner commits a short list of options for one reader.
+-- Clearing the reader's slot binds an answer to one plan: commit clears it, a release consumes it.
+def clearAnswer (s : State) (r : Principal) : Channel → List UInt8 :=
+  fun c => if c = .agent r then [] else s.values c
+
+-- Dual-LLM split. A clean, non-reader planner commits a short list of non-empty options for one
+-- reader. The reader must answer after the commit.
 def commit (s : State) (p : Principal) (pl : Plan) : Option State :=
   if active p && !s.readers p && s.readers pl.reader && pl.owner == p &&
      s.labels (.agent p) == clean && !pl.options.isEmpty && decide (pl.options.length ≤ 16) &&
-     pl.options.all (fun o => decide (o.length ≤ 1024)) && !(s.plans.any fun q => q.id == pl.id) then
-    some {s with plans := pl :: s.plans}
+     pl.options.all (fun o => !o.isEmpty && decide (o.length ≤ 1024)) &&
+     !(s.plans.any fun q => q.id == pl.id) then
+    some {s with plans := pl :: s.plans, values := clearAnswer s pl.reader}
   else none
 
 def firstIndex {α : Type} [DecidableEq α] (x : α) : List α → Option Nat
@@ -194,7 +200,8 @@ def firstIndex {α : Type} [DecidableEq α] (x : α) : List α → Option Nat
   | y :: ys => if y = x then some 0 else (firstIndex x ys).map (· + 1)
 
 -- The broker, not the planner, compares the reader's bytes with the committed options and
--- releases only an index, once per plan. Labels, leases and gates do not change.
+-- releases only an index, once per plan, and consumes the answer. Labels, leases and gates do
+-- not change.
 def extract (s : State) (r : Principal) (id : Nat) : Option (State × Nat) :=
   match s.plans.find? (·.id == id) with
   | none => none
@@ -202,7 +209,7 @@ def extract (s : State) (r : Principal) (id : Nat) : Option (State × Nat) :=
     if pl.reader == r && s.readers r && !(s.labels (.agent r)).secret &&
        !(s.labels (.agent r)).unknown && !(s.choices.any fun c => c.1 == id) then
       (firstIndex (s.values (.agent r)) pl.options).map
-        fun i => ({s with choices := (id, i) :: s.choices}, i)
+        fun i => ({s with choices := (id, i) :: s.choices, values := clearAnswer s r}, i)
     else none
 
 -- Mediated read channel. A worker sees bytes only through the broker, only from its own slot or
@@ -272,16 +279,20 @@ private theorem markMonotone (s dst v ch) : Flows (s.labels ch) ((mark s dst v).
   simp only [mark]; split <;> first | apply join_left | apply flows_refl
 
 private theorem commitFrame {s p pl s'} (h : commit s p pl = some s') :
-    s'.labels = s.labels ∧ s'.leases = s.leases ∧ s'.spent = s.spent ∧ s'.choices = s.choices ∧
-      s'.plans = pl :: s.plans ∧ s.labels (.agent p) = clean ∧ pl.owner = p ∧
-      s.readers p = false := by
+    s' = {s with plans := pl :: s.plans, values := clearAnswer s pl.reader} ∧
+      s.labels (.agent p) = clean ∧ pl.owner = p ∧ s.readers p = false ∧
+      (s.plans.any fun q => q.id == pl.id) = false ∧ (∀ o ∈ pl.options, o ≠ []) := by
   unfold commit at h
   split at h
   · rename_i cond
     simp only [Option.some.injEq] at h
     subst h
-    simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at cond
-    exact ⟨rfl, rfl, rfl, rfl, rfl, by grind, by grind, by grind⟩
+    simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true,
+               decide_eq_true_eq, Bool.not_eq_eq_eq_not, Bool.not_true] at cond
+    refine ⟨rfl, by grind, by grind, by grind, by grind, fun o ho => ?_⟩
+    have := cond.1.2 o ho
+    intro hnil
+    simp [hnil] at this
   · contradiction
 
 private theorem firstIndex_spec {α : Type} [DecidableEq α] {x : α} :
@@ -304,7 +315,7 @@ private theorem extractFrame {s r id s' i} (h : extract s r id = some (s', i)) :
       (s.labels (.agent r)).secret = false ∧ (s.labels (.agent r)).unknown = false ∧
       (s.choices.any fun c => c.1 == id) = false ∧
       firstIndex (s.values (.agent r)) pl.options = some i ∧
-      s' = {s with choices := (id, i) :: s.choices} := by
+      s' = {s with choices := (id, i) :: s.choices, values := clearAnswer s r} := by
   unfold extract at h
   split at h
   · contradiction
@@ -324,7 +335,9 @@ theorem stepMonotone {s s'} (h : Step s s') (ch) : Flows (s.labels ch) (s'.label
   | invoke => apply markMonotone
   | delegate => apply flows_refl
   | endorse => apply flows_refl
-  | commit ok => rw [(commitFrame ok).1]; apply flows_refl
+  | commit ok =>
+    obtain ⟨rfl, _⟩ := commitFrame ok
+    apply flows_refl
   | extract ok =>
     obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := extractFrame ok
     apply flows_refl
@@ -365,7 +378,9 @@ private theorem spentMonotone {s t} (h : Step s t) {i} (old : i ∈ s.spent) : i
   cases h with
   | ingest | transfer | delegate | endorse | deny => exact old
   | @invoke s p a n l g t ok tool => cases g <;> simp_all [stage, mark]
-  | commit ok => rw [(commitFrame ok).2.2.1]; exact old
+  | commit ok =>
+    obtain ⟨rfl, _⟩ := commitFrame ok
+    exact old
   | extract ok =>
     obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := extractFrame ok
     exact old
@@ -414,7 +429,9 @@ theorem delegatedAuthorityAttenuation {roots s₀ s}
   | next _ st ih =>
     cases st with
     | ingest | transfer | invoke | endorse | deny => exact ih
-    | commit ok => rw [(commitFrame ok).2.1]; exact ih
+    | commit ok =>
+      obtain ⟨rfl, _⟩ := commitFrame ok
+      exact ih
     | extract ok =>
       obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := extractFrame ok
       exact ih
@@ -507,8 +524,50 @@ theorem endorseRefusesReader {issuer s p a n serial expiry l} (hr : s.readers p 
 
 theorem commitRequiresClean {s p pl s'} (h : commit s p pl = some s') :
     s.labels (.agent p) = clean ∧ pl.owner = p ∧ s.readers p = false ∧ s'.labels = s.labels := by
-  have f := commitFrame h
-  exact ⟨f.2.2.2.2.2.1, f.2.2.2.2.2.2.1, f.2.2.2.2.2.2.2, f.1⟩
+  obtain ⟨rfl, hc, ho, hr, _⟩ := commitFrame h
+  exact ⟨hc, ho, hr, rfl⟩
+
+-- An answer given before a commit cannot be released for it: the reader must answer again.
+theorem freshAnswerRequired {s p pl s₁} (hc : commit s p pl = some s₁) (r) :
+    extract s₁ r pl.id = none := by
+  obtain ⟨rfl, _, _, _, _, hne⟩ := commitFrame hc
+  cases hx : extract {s with plans := pl :: s.plans, values := clearAnswer s pl.reader} r pl.id with
+  | none => rfl
+  | some res =>
+    obtain ⟨pl', hfind, hreader, _, _, _, _, hidx, _⟩ := extractFrame hx
+    simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq] at hfind
+    subst hfind
+    subst hreader
+    obtain ⟨hi, hget⟩ := firstIndex_spec hidx
+    simp only [clearAnswer, ite_true] at hget
+    exact absurd hget (hne _ (List.getElem_mem hi))
+
+private theorem stepKeepsPlan {s t} (h : Step s t) {id pl}
+    (hf : s.plans.find? (·.id == id) = some pl) : t.plans.find? (·.id == id) = some pl := by
+  cases h with
+  | ingest | transfer | delegate | endorse | deny => exact hf
+  | invoke => exact hf
+  | extract ok =>
+    obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := extractFrame ok
+    exact hf
+  | @commit s p pl' s' ok =>
+    obtain ⟨rfl, _, _, _, hfresh, _⟩ := commitFrame ok
+    have hmem := List.mem_of_find?_eq_some hf
+    have hid := List.find?_some hf
+    simp only [beq_iff_eq] at hid
+    have hne : (pl'.id == id) = false := by
+      rw [List.any_eq_false] at hfresh
+      have := hfresh pl hmem
+      rw [beq_eq_false_iff_ne]
+      intro heq
+      exact this (by simp [hid, heq])
+    simp [hne, hf]
+
+private theorem stepsKeepPlan {s t} (path : Steps s t) {id pl}
+    (hf : s.plans.find? (·.id == id) = some pl) : t.plans.find? (·.id == id) = some pl := by
+  induction path with
+  | refl => exact hf
+  | next _ st ih => exact stepKeepsPlan st ih
 
 theorem extractBounded {s r id s' i} (h : extract s r id = some (s', i)) :
     ∃ pl ∈ s.plans, pl.id = id ∧ pl.reader = r ∧
@@ -521,9 +580,9 @@ theorem extractBounded {s r id s' i} (h : extract s r id = some (s', i)) :
 
 theorem extractPreservesAuthority {s r id s' i} (h : extract s r id = some (s', i)) :
     s'.labels = s.labels ∧ s'.leases = s.leases ∧ s'.gates = s.gates ∧ s'.spent = s.spent ∧
-      s'.plans = s.plans := by
+      s'.plans = s.plans ∧ s'.values (.agent r) = [] := by
   obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := extractFrame h
-  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl, rfl, rfl, by simp [clearAnswer]⟩
 
 theorem extractRefusesSecretOrUnknown {s r id}
     (h : (s.labels (.agent r)).secret = true ∨ (s.labels (.agent r)).unknown = true) :
@@ -537,24 +596,26 @@ theorem extractRefusesSecretOrUnknown {s r id}
 theorem extractOnce {s r id s' i} (h : extract s r id = some (s', i)) (r') :
     extract s' r' id = none := by
   obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := extractFrame h
-  cases hx : extract {s with choices := (id, i) :: s.choices} r' id with
+  cases hx : extract {s with choices := (id, i) :: s.choices, values := clearAnswer s r} r' id with
   | none => rfl
   | some res =>
     obtain ⟨_, _, _, _, _, _, hc, _⟩ := extractFrame hx
     simp at hc
 
--- End-to-end Dual-LLM step: after a clean planner commits options and its reader answers, the
--- planner is still clean and learns only an index into the options it chose itself.
-theorem dualLLMPlannerClean {s p pl s₁ r s₂ i} (hc : commit s p pl = some s₁)
-    (hx : extract s₁ r pl.id = some (s₂, i)) :
-    s₂.labels (.agent p) = clean ∧ pl.reader = r ∧
-      ∃ hi : i < pl.options.length, pl.options[i] = s₁.values (.agent r) := by
-  obtain ⟨hlab, _, _, _, hplans, hclean, _, _⟩ := commitFrame hc
+-- End-to-end Dual-LLM run: a planner commits while clean; after any later steps, a release
+-- changes no label and gives only an index into the options that planner committed.
+theorem dualLLMPlannerClean {s p pl s₁ s₂ r s₃ i} (hc : commit s p pl = some s₁)
+    (path : Steps s₁ s₂) (hx : extract s₂ r pl.id = some (s₃, i)) :
+    s.labels (.agent p) = clean ∧ s₃.labels = s₂.labels ∧ pl.reader = r ∧
+      ∃ hi : i < pl.options.length, pl.options[i] = s₂.values (.agent r) := by
+  obtain ⟨rfl, hclean, _⟩ := commitFrame hc
+  have hf : (pl :: s.plans).find? (·.id == pl.id) = some pl := by simp
+  have hkeep := stepsKeepPlan path hf
   obtain ⟨pl', hfind, hreader, _, _, _, _, hidx, rfl⟩ := extractFrame hx
-  rw [hplans] at hfind
-  simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq] at hfind
+  rw [hkeep] at hfind
+  simp only [Option.some.injEq] at hfind
   subst hfind
-  exact ⟨by simp [hlab, hclean], hreader, firstIndex_spec hidx⟩
+  exact ⟨hclean, rfl, hreader, firstIndex_spec hidx⟩
 
 -- Stage 2 mediated read theorems.
 
@@ -658,6 +719,7 @@ end Broker
 #print axioms Broker.quarantineReaderOnly
 #print axioms Broker.endorseRefusesReader
 #print axioms Broker.commitRequiresClean
+#print axioms Broker.freshAnswerRequired
 #print axioms Broker.extractBounded
 #print axioms Broker.extractPreservesAuthority
 #print axioms Broker.extractRefusesSecretOrUnknown

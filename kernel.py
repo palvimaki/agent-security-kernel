@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import sqlite3
+import stat
 import threading
 import time
 from contextlib import contextmanager
@@ -119,10 +120,14 @@ def open_beneath(root, segments, flags=os.O_RDONLY, mode=0o600):
             fd = nxt
             if os.fstat(fd).st_dev != device:
                 raise OSError("path crosses a mount point")
-        out = os.open(segments[-1], flags | os.O_NOFOLLOW, mode, dir_fd=fd)
-        if os.fstat(out).st_dev != device:
+        # Truncate only after the checks. A second hard link could name a file outside the scope.
+        out = os.open(segments[-1], (flags & ~os.O_TRUNC) | os.O_NOFOLLOW, mode, dir_fd=fd)
+        st = os.fstat(out)
+        if st.st_dev != device or (stat.S_ISREG(st.st_mode) and st.st_nlink > 1):
             os.close(out)
-            raise OSError("path crosses a mount point")
+            raise OSError("path crosses a mount point or has another hard link")
+        if flags & os.O_TRUNC:
+            os.ftruncate(out, 0)
         return out
     finally:
         os.close(fd)
@@ -602,13 +607,15 @@ class Broker:
             if (p in self.readers or reader not in self.readers
                     or self.node("agent", p)["label"] != Label.CLEAN
                     or type(options) not in (list, tuple) or not 0 < len(options) <= MAX_OPTIONS
-                    or any(type(o) is not bytes or len(o) > MAX_OPTION for o in options)):
+                    or any(type(o) is not bytes or not 0 < len(o) <= MAX_OPTION for o in options)):
                 self.audit("deny-commit", p)
                 return None
             serial = secrets.token_hex(16)
             packed = encoded([o.hex() for o in options]).decode("ascii")
             self.db.execute("INSERT INTO plans VALUES (?,?,?,?,?)",
                             (serial, p, reader, packed, self._plan_tag(serial, p, reader, packed)))
+            # The reader must answer after this commit (Lean `commit` clears the slot).
+            self.mark("agent", reader, Label.CLEAN, b"")
             self.audit("commit", p, serial)
             return serial
 
@@ -619,15 +626,17 @@ class Broker:
             row = self.db.execute("SELECT * FROM plans WHERE id=?", (plan,)).fetchone() \
                 if type(plan) is str else None
             label, value = self.node("agent", reader)
-            options = [bytes.fromhex(o) for o in json.loads(row["options"])] if row else []
             done = row and self.db.execute("SELECT 1 FROM choices WHERE id=?", (plan,)).fetchone()
-            if (not row or row["reader"] != reader or reader not in self.readers or done
-                    or not can_extract(label) or value not in options):
+            ok = (row and row["reader"] == reader and reader in self.readers and not done
+                  and can_extract(label))
+            options = [bytes.fromhex(o) for o in json.loads(row["options"])] if ok else []
+            if value not in options:
                 self.audit("deny-extract", reader)
                 return None
             idx = options.index(value)
             self.db.execute("INSERT INTO choices VALUES (?,?,?)",
                             (plan, idx, self._choice_tag(plan, idx)))
+            self.mark("agent", reader, Label.CLEAN, b"")  # one answer, one plan
             self.audit("extract", reader, encoded([plan, idx]).decode("ascii"))
             return idx
 

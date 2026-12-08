@@ -9,7 +9,7 @@
 </style></head><body>
 <header><div><span class="label">Verification report</span><nav aria-label="Report sections"><a href="#flows">Flow</a><a href="#matrix">Scenarios</a><a href="#proof">Proofs</a><a href="#integration">Integration</a></nav></div></header>
 <main><h1>Agent security kernel</h1>
-<p class="lead">A worker that reads an external instruction needs human approval for the exact privileged action it proposes. Its exposure follows every handoff. Reading a secret closes every tool exit for that worker.</p>
+<p class="lead">A worker that reads an external instruction needs human approval for the exact privileged action it proposes. Its exposure follows every handoff. Reading a secret closes every tool exit for that worker. Stage 2 adds a quarantined reader that answers a clean planner only with one of the planner's own options, path scopes that delegation can only narrow, and a read channel that labels the reader before it returns bytes.</p>
 <div class="meta">Evidence snapshot · <time>@@DATE@@</time></div>
 <noscript><p>Enable local JavaScript to inspect the recorded evidence and flow diagrams. The scope and integration instructions below remain readable.</p></noscript>
 <div class="cards">
@@ -21,11 +21,12 @@
 <div id="flow" class="flow" aria-live="polite"></div><p class="traceNote" id="flowNote"></p></section>
 <section class="panel" id="matrix"><div class="heading"><h2>Adversarial scenarios</h2><span class="meta" id="scenarioCount" aria-live="polite"></span></div>
 <p>Each row is an assertion about a real broker call or invariant. The weakened columns show which assertions detect each missing check.</p>
-<div class="toolbar"><input type="search" id="query" aria-label="Search scenarios" placeholder="Search scenarios"><select id="filter" aria-label="Filter scenarios"><option value="all">All scenarios</option><option value="integrity">Detects missing taint check</option><option value="secrecy">Detects missing secret check</option><option value="allow">Includes an allowed action</option><option value="block">Includes a denial</option></select></div>
-<div class="tableWrap"><table><thead><tr><th scope="col">Scenario</th><th scope="col">Kernel decisions</th><th scope="col">Assertion</th><th scope="col">Taint check off</th><th scope="col">Secret check off</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<div class="toolbar"><input type="search" id="query" aria-label="Search scenarios" placeholder="Search scenarios"><select id="filter" aria-label="Filter scenarios"><option value="all">All scenarios</option><option value="integrity">Detects missing taint check</option><option value="secrecy">Detects missing secret check</option><option value="scope">Detects missing scope check</option><option value="role">Detects missing reader role check</option><option value="quarantine">Detects missing answer secrecy check</option><option value="view">Detects missing read channel check</option><option value="allow">Includes an allowed action</option><option value="block">Includes a denial</option></select></div>
+<div class="tableWrap"><table><thead><tr><th scope="col">Scenario</th><th scope="col">Kernel decisions</th><th scope="col">Assertion</th><th scope="col">Taint check off</th><th scope="col">Secret check off</th><th scope="col">Scope check off</th><th scope="col">Role check off</th><th scope="col">Answer check off</th><th scope="col">Read check off</th></tr></thead><tbody id="rows"></tbody></table></div></section>
 <section class="panel" id="proof"><h2>Proof audit</h2>
 <p>Lean checks every finite chain of modeled handoffs, including scratch files, summaries and messages, plus computable delegation attenuation and endorsement soundness directly on the live transition system. Spending a single-use approval persists across later modeled transitions.</p>
 <p>Any worker exposed to a secret is unconditionally denied every tool call regardless of lease or endorsement. A backend error contributes no text to the worker receipt or audit ledger.</p>
+<p>Stage 2 proofs: an authorized target is canonical, has no traversal segment, lies under the lease scope and under the root lease of any delegation chain. A quarantined reader can call only the scoped read and the tool-free model. A reader answer reaches the planner only as a single index into options the planner committed while clean, and it changes no label, lease or approval. The read channel never returns secret or unknown bytes and labels the reader first.</p>
 <details><summary>Inspect core theorem dependencies</summary><p id="versions" class="meta"></p><ul id="theorems" class="proofs"></ul></details>
 <details><summary>What the executable comparison covers</summary><p id="coverage"></p><p>The universal proofs apply to the Lean transition system. The Python broker, SQLite, authenticated transport, source classification and backend implementations form the trusted computing base. The comparison exercises a finite set of real broker decisions.</p></details></section>
 <section class="panel"><h2>Where the guarantee ends</h2>
@@ -48,20 +49,23 @@ const node=(tag,text,cls)=>{const e=document.createElement(tag);e.textContent=te
 el('proofN').textContent=Object.keys(data.proofs).length;
 el('parityN').textContent=data.parity.cells;
 el('caseN').textContent=data.cases.filter(x=>x.kernel).length+'/'+data.cases.length;
-el('controlN').textContent=['integrity','secrecy'].filter(k=>data.cases.some(x=>!x[k])).length+'/2';
+const controls=['integrity','secrecy','scope','role','quarantine','view'];
+el('controlN').textContent=controls.filter(k=>data.cases.some(x=>!x[k])).length+'/'+controls.length;
 const paths=[
 ['Summary handoff','two_hop_summary',[['Web page','Untrusted source'],['Worker A → B','Summary retains taint'],['Memory → Worker C','The note carries its history'],['Shell job','Blocked without approval']]],
 ['Secret in a prompt','secret_prompt',[['Vault read','Authorized private read'],['Worker context','Secret exposure recorded'],['Model prompt','Public sink'],['Prompt delivery','Blocked, even with a lease']]],
 ['Reviewed message','allowed_adapter',[['Worker A','Reads external mail'],['Summary → Worker B','Taint follows the note'],['Human approval','One lease and exact bytes'],['Outbound message','Reserved, spent, delivered']]],
+['Quarantined reader','dual_llm_multi_turn',[['Email','Read only by the reader'],['Quarantined model','No tools, answer stays tainted'],['Broker match','Index into planner options'],['Clean planner','Writes the fix, no approval']]],
 ['Secret in an error','error',[['Shell job','Authorized invocation'],['Exception','Private error body discarded'],['Worker receipt','Authorization only'],['Log request','Unknown origin blocks delivery']]]
 ];
 for(const [name] of paths)el('route').append(new Option(name,name));
 function flow(){const [name,id,nodes]=paths[el('route').selectedIndex];el('flow').replaceChildren(...nodes.map(([a,b])=>{const n=node('div','','node');n.append(node('b',a),node('span',b));return n;}));const c=data.cases.find(x=>x.id===id);el('flowNote').textContent=c.title+' Recorded decisions · '+decisions(c.trace);}
 function decisions(t){if(!t.length)return 'Invariant check';const list=[];for(const raw of t){const word=raw==='allow'?'Allow':'Block';if(list.at(-1)?.word===word)list.at(-1).n++;else list.push({word,n:1});}return list.map(x=>x.word+(x.n>1?' ×'+x.n:'')).join(' → ');}
-function matrix(){const f=el('filter').value,q=el('query').value.toLowerCase();const cases=data.cases.filter(c=>(c.title+' '+c.id).toLowerCase().includes(q)&&(f==='all'||(['allow','block'].includes(f)?c.trace.includes(f):!c[f])));el('rows').replaceChildren(...cases.map(c=>{const r=node('tr','');r.append(node('td',c.title),node('td',decisions(c.trace),'pill'),node('td',c.kernel?'Pass':'Fail','pill pass'));for(const k of ['integrity','secrecy'])r.append(node('td',c[k]?'Pass':'Caught',c[k]?'dim':'caught'));return r;}));el('scenarioCount').textContent=cases.length+' / '+data.cases.length+' shown';}
+function matrix(){const f=el('filter').value,q=el('query').value.toLowerCase();const cases=data.cases.filter(c=>(c.title+' '+c.id).toLowerCase().includes(q)&&(f==='all'||(['allow','block'].includes(f)?c.trace.includes(f):!c[f])));el('rows').replaceChildren(...cases.map(c=>{const r=node('tr','');r.append(node('td',c.title),node('td',decisions(c.trace),'pill'),node('td',c.kernel?'Pass':'Fail','pill pass'));for(const k of controls)r.append(node('td',c[k]?'Pass':'Caught',c[k]?'dim':'caught'));return r;}));el('scenarioCount').textContent=cases.length+' / '+data.cases.length+' shown';}
 el('route').addEventListener('change',flow);el('query').addEventListener('input',matrix);el('filter').addEventListener('change',matrix);
 for(const [t,ax] of Object.entries(data.proofs)){const li=node('li','');li.append(node('code',t),node('small',ax.join(', ')));el('theorems').append(li);}
 el('versions').textContent=data.lean+' · Python '+data.python;
-el('coverage').textContent=data.parity.cells+' decisions cover all eight label combinations, nine registered endpoints, three lease states (absent, expired, valid), and five approval states (absent, invalid, spent, wrong action, valid). '+data.parity.allow+' reached the recording callback. Lean and Python agreed on every cell.';
+const sec=data.parity.sections,pos=data.parity.positive;
+el('coverage').textContent=data.parity.cells+' fresh SQLite broker states. '+sec.invoke+' calls cover worker and reader roles, all eight label combinations, ten registered endpoints, six lease and path cases (absent, expired, exact, child path, sibling path, traversal) and five approval states; '+pos.invoke+' reached the recording callback with the canonical path. '+sec.view+' read-channel cells ('+pos.view+' returned bytes), '+sec.extract+' reader-answer cells ('+pos.extract+' released an index) and '+sec.commit+' plan commits ('+pos.commit+' accepted). Lean and Python agreed on every cell.';
 flow();matrix();
 </script></body></html>

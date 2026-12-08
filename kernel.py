@@ -4,11 +4,13 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import hmac
+import inspect
 import json
 import os
 import re
 import secrets
 import sqlite3
+import stat
 import threading
 import time
 from contextlib import contextmanager
@@ -25,18 +27,24 @@ class Label(IntFlag):
     UNKNOWN = 4
 
 
-# Exact endpoint lookup is the parser. Nothing resolves a supplied filesystem path or command.
+# Exact endpoint lookup is the parser. A target is a canonical relative path under the endpoint
+# root; nothing here resolves it against a filesystem. `target` is the default lease scope.
 @dataclass(frozen=True)
 class Endpoint:
     target: str
     data: bool = False
     result: Label = Label.CLEAN
     returns: bool = False
+    subtree: bool = False  # True: any path under the lease scope. False: the scope is exact.
+
+    @property
+    def root(self):
+        return self.target.split("/")[0]
 
 
 CATALOG = MappingProxyType({
-    "workspace.read": Endpoint("workspace/input", result=Label.TAINT, returns=True),
-    "worktree.write": Endpoint("worktree/result", data=True),
+    "workspace.read": Endpoint("workspace/input", result=Label.TAINT, returns=True, subtree=True),
+    "worktree.write": Endpoint("worktree/result", data=True, subtree=True),
     "shell.run": Endpoint("job/check", result=Label.TAINT, returns=True),
     "git.push": Endpoint("repo/review"),
     "deploy": Endpoint("service/staging"),
@@ -44,19 +52,99 @@ CATALOG = MappingProxyType({
     "secret.read": Endpoint("vault/service", result=Label.SECRET, returns=True),
     "log.emit": Endpoint("log/job", data=True),
     "prompt.send": Endpoint("model/worker", data=True, returns=True),
+    "quarantine.prompt": Endpoint("model/reader", data=True, result=Label.TAINT, returns=True),
 })
+# Mirrors Broker.readerTool: no effect outside the broker, so taint alone needs no approval.
+READER_TOOLS = frozenset(("workspace.read", "quarantine.prompt"))
 ORIGINS = MappingProxyType(dict.fromkeys(("email", "web", "pr", "file", "tool"), Label.TAINT)
                            | {"operator": Label.CLEAN, "orchestrator": Label.CLEAN, "vault": Label.SECRET})
 DEFAULT_WORKERS = ("worker-a", "worker-b", "worker-c")
+DEFAULT_READERS = ("reader-a",)
+SEGMENT = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}")
+MAX_DEPTH = 16
+MAX_OPTIONS, MAX_OPTION = 16, 1024
 STORES = frozenset(("scratch", "memory", "summary", "message"))
 MAX = 65536
+
+
+def canonical(path):
+    """Mirrors Broker.pathOK. Returns the segment tuple or None; never touches a filesystem."""
+    if type(path) is not str:
+        return None
+    parts = tuple(path.split("/"))
+    if len(parts) > MAX_DEPTH or not all(SEGMENT.fullmatch(x) for x in parts):
+        return None
+    return parts
+
+
+def in_scope(tool, scope, target):
+    """Mirrors Broker.inScope on canonical tuples: under the lease scope, exact unless subtree."""
+    return (scope is not None and target is not None and target[:len(scope)] == scope
+            and (CATALOG[tool].subtree or target == scope))
+
+
+def role_ok(reader, tool):
+    """Mirrors Broker.roleOK: readers use only reader tools; only readers use the quarantined model."""
+    return tool in READER_TOOLS if reader else tool != "quarantine.prompt"
 
 
 def permits(label, tool, lease_ok, gate_ok):
     """gate_ok is None (absent), False (invalid) or True (valid). Mirrors Broker.policy."""
     return bool(lease_ok and not label & (Label.UNKNOWN | Label.SECRET)
                 and gate_ok is not False
-                and (not label & Label.TAINT or tool == "workspace.read" or gate_ok is True))
+                and (not label & Label.TAINT or tool in READER_TOOLS or gate_ok is True))
+
+
+def can_extract(label):
+    """A reader answer is released only if it cannot carry a secret. Mirrors Broker.extract."""
+    return not label & (Label.SECRET | Label.UNKNOWN)
+
+
+def can_view(label):
+    """The read channel never returns secret or unknown bytes. Mirrors Broker.view."""
+    return not label & (Label.SECRET | Label.UNKNOWN)
+
+
+def open_beneath(root, segments, flags=os.O_RDONLY, mode=0o600):
+    """Handler helper: open root/segments one level at a time, refuse every symlink and every
+    step onto another device. A bind mount of the same device is not detected: the launcher
+    must keep leased subtrees free of bind mounts while leases are live."""
+    if not segments or canonical("/".join(segments)) != tuple(segments):
+        raise ValueError("non-canonical path")
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        device = os.fstat(fd).st_dev
+        for seg in segments[:-1]:
+            nxt = os.open(seg, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+            if os.fstat(fd).st_dev != device:
+                raise OSError("path crosses a mount point")
+        # Open without blocking (a FIFO must not stall the callback) and truncate only after the
+        # checks: only one-link regular files on the root device qualify.
+        out = os.open(segments[-1], (flags & ~os.O_TRUNC) | os.O_NOFOLLOW | os.O_NONBLOCK, mode,
+                      dir_fd=fd)
+        try:
+            st = os.fstat(out)
+            if st.st_dev != device or not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+                raise OSError("not a single-link regular file on the root device")
+            if flags & os.O_TRUNC:
+                os.ftruncate(out, 0)
+        except BaseException:
+            os.close(out)
+            raise
+        return out
+    finally:
+        os.close(fd)
+
+
+def two_argument(fn):
+    """Handlers are called as fn(body, path); refuse a callback that cannot accept that."""
+    try:
+        inspect.signature(fn).bind(b"", ())
+        return True
+    except (TypeError, ValueError):
+        return False
 
 
 def can_delegate(label):
@@ -79,7 +167,9 @@ class Action:
         if type(self.tool) is not str or type(self.target) is not str or type(self.body) is not bytes:
             return False
         ep = CATALOG.get(self.tool)
-        return bool(ep and self.target == ep.target and len(self.body) <= MAX and (ep.data or not self.body))
+        path = canonical(self.target)
+        return bool(ep and path and path[0] == ep.root and len(self.body) <= MAX
+                    and (ep.data or not self.body))
 
 
 def encoded(parts):
@@ -88,11 +178,13 @@ def encoded(parts):
 
 SCHEMA = """
 CREATE TABLE meta (id INTEGER PRIMARY KEY CHECK(id=1), instance TEXT, key_check TEXT,
-                   registry TEXT, agents TEXT, clock INTEGER, init_hash TEXT);
+                   registry TEXT, agents TEXT, readers TEXT, clock INTEGER, init_hash TEXT);
 CREATE TABLE nodes (kind TEXT, name TEXT, label INTEGER, value BLOB, tag TEXT, PRIMARY KEY(kind,name));
 CREATE TABLE grants (id TEXT PRIMARY KEY, kind TEXT, holder TEXT, tool TEXT, target TEXT,
                      expiry INTEGER, parent TEXT, action_tag TEXT, tag TEXT);
 CREATE TABLE spent (id TEXT PRIMARY KEY, tag TEXT);
+CREATE TABLE plans (id TEXT PRIMARY KEY, owner TEXT, reader TEXT, options TEXT, tag TEXT);
+CREATE TABLE choices (id TEXT PRIMARY KEY, idx INTEGER, tag TEXT);
 CREATE TABLE audit (seq INTEGER PRIMARY KEY, event TEXT, actor TEXT, ref TEXT,
                     clock INTEGER, state_hash TEXT, tag TEXT);
 CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT,'append only'); END;
@@ -126,23 +218,28 @@ class Broker:
     Workers must be separate processes without access to any of those objects or files.
     """
     def __init__(self, path: Path, key: bytes, handlers: dict, clock=time.time, *,
-                 bindings, workers=DEFAULT_WORKERS):
+                 bindings, workers=DEFAULT_WORKERS, readers=DEFAULT_READERS):
         if type(key) is not bytes or len(key) < 32:
             raise ValueError("a separate private key of at least 32 bytes is required")
-        if any(t not in CATALOG or not callable(fn) for t, fn in handlers.items()):
+        if any(t not in CATALOG or not callable(fn) or not two_argument(fn)
+               for t, fn in handlers.items()):
             raise ValueError("invalid endpoint registration")
         # Each reviewed adapter manifest identifies pinned inputs, destination and callback semantics.
         if set(bindings) != set(handlers) or any(type(v) is not str or
                 not re.fullmatch(r"[0-9a-f]{64}", v) for v in bindings.values()):
             raise ValueError("every enabled endpoint needs an immutable manifest digest")
-        if isinstance(workers, (str, bytes)):
+        if isinstance(workers, (str, bytes)) or isinstance(readers, (str, bytes)):
             raise ValueError("invalid worker registration")
-        roster = tuple(workers)
-        if (not roster or any(type(w) is not str or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", w)
-                or w in ("operator", "orchestrator", "external") for w in roster)):
+        roster, quarantined = tuple(workers), tuple(readers)
+        names = roster + quarantined
+        if (not roster or len(set(names)) != len(names)
+                or any(type(w) is not str or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", w)
+                       or w in ("operator", "orchestrator", "external") for w in names)):
             raise ValueError("invalid worker registration")
-        self.agents = frozenset(("operator", "orchestrator", *roster))
+        self.agents = frozenset(("operator", "orchestrator", *names))
+        self.readers = frozenset(quarantined)
         self.agents_json = encoded(sorted(self.agents)).decode("ascii")
+        self.readers_json = encoded(sorted(self.readers)).decode("ascii")
         self.bindings = MappingProxyType(dict(bindings))
         self.registry = hashlib.sha256(encoded(sorted(self.bindings.items()))).hexdigest()
         self.key, self.clock = key, clock
@@ -169,10 +266,9 @@ class Broker:
                         self.db.execute("INSERT INTO nodes VALUES ('agent',?,0,X'',?)",
                                         (p, self._node_tag("agent", p, 0, b"")))
                     init_hash = self._state_hash()
-                    self.db.execute("INSERT INTO meta VALUES (1,?,?,?,?,0,?)",
-                                    (self.instance,
-                                     self.mac("key-check", self.registry, self.agents_json, init_hash),
-                                     self.registry, self.agents_json, init_hash))
+                    self.db.execute("INSERT INTO meta VALUES (1,?,?,?,?,?,0,?)",
+                                    (self.instance, self._key_check(init_hash), self.registry,
+                                     self.agents_json, self.readers_json, init_hash))
                     self.db.commit()
                 meta = self.db.execute("SELECT * FROM meta WHERE id=1").fetchone()
                 if meta is None or type(meta["instance"]) is not str:
@@ -209,6 +305,15 @@ class Broker:
     def _spent_tag(self, serial):
         return self.mac("spent", serial)
 
+    def _plan_tag(self, serial, owner, reader, options):
+        return self.mac("plan", serial, owner, reader, options)
+
+    def _choice_tag(self, serial, idx):
+        return self.mac("choice", serial, idx)
+
+    def _key_check(self, init_hash):
+        return self.mac("key-check", self.registry, self.agents_json, self.readers_json, init_hash)
+
     def _state_hash(self):
         nodes = [[r["kind"], r["name"], r["label"], hashlib.sha256(r["value"]).hexdigest(), r["tag"]]
                  for r in self.db.execute("SELECT kind,name,label,value,tag FROM nodes ORDER BY kind,name")]
@@ -217,7 +322,10 @@ class Broker:
                   for r in self.db.execute(
                       "SELECT id,kind,holder,tool,target,expiry,parent,action_tag,tag FROM grants ORDER BY id")]
         spent = [[r["id"], r["tag"]] for r in self.db.execute("SELECT id,tag FROM spent ORDER BY id")]
-        return hashlib.sha256(encoded([nodes, grants, spent])).hexdigest()
+        plans = [list(r) for r in self.db.execute(
+            "SELECT id,owner,reader,options,tag FROM plans ORDER BY id")]
+        choices = [list(r) for r in self.db.execute("SELECT id,idx,tag FROM choices ORDER BY id")]
+        return hashlib.sha256(encoded([nodes, grants, spent, plans, choices])).hexdigest()
 
     def _verify_live_state(self):
         """Reload and authenticate SQLite schema, meta, row MACs in nodes/grants/spent, and audit-head parity."""
@@ -228,11 +336,10 @@ class Broker:
         meta = self.db.execute("SELECT * FROM meta WHERE id=1").fetchone()
         if (meta is None or meta["instance"] != self.instance
                 or meta["registry"] != self.registry or meta["agents"] != self.agents_json
+                or meta["readers"] != self.readers_json
                 or type(meta["clock"]) is not int or meta["clock"] < 0
                 or type(meta["init_hash"]) is not str or type(meta["key_check"]) is not str
-                or not hmac.compare_digest(
-                    meta["key_check"],
-                    self.mac("key-check", self.registry, self.agents_json, meta["init_hash"]))):
+                or not hmac.compare_digest(meta["key_check"], self._key_check(meta["init_hash"]))):
             return False
         seen_agents = set()
         for r in self.db.execute("SELECT kind,name,label,value,tag FROM nodes"):
@@ -256,6 +363,16 @@ class Broker:
         for r in self.db.execute("SELECT id,tag FROM spent"):
             if (r["id"] not in gate_ids or type(r["tag"]) is not str
                     or not hmac.compare_digest(r["tag"], self._spent_tag(r["id"]))):
+                return False
+        plan_ids = set()
+        for r in self.db.execute("SELECT id,owner,reader,options,tag FROM plans"):
+            if (type(r["tag"]) is not str or not hmac.compare_digest(
+                    r["tag"], self._plan_tag(r["id"], r["owner"], r["reader"], r["options"]))):
+                return False
+            plan_ids.add(r["id"])
+        for r in self.db.execute("SELECT id,idx,tag FROM choices"):
+            if (r["id"] not in plan_ids or type(r["idx"]) is not int or type(r["tag"]) is not str
+                    or not hmac.compare_digest(r["tag"], self._choice_tag(r["id"], r["idx"]))):
                 return False
         last = self.db.execute(
             "SELECT seq,event,actor,ref,clock,state_hash,tag FROM audit ORDER BY seq DESC LIMIT 1"
@@ -443,26 +560,32 @@ class Broker:
     def live(stamp, expiry):
         return type(expiry) is int and stamp < expiry < 2**63
 
-    def grant(self, holder, tool, expiry):
+    def grant(self, holder, tool, expiry, scope=None):
         """Authority-plane provisioning. Never put this function in the worker RPC table."""
         self.check_actor(holder)
         with self.tx():
             ep = CATALOG.get(tool)
-            if not ep or not self.live(self.now(), expiry):
+            scope = ep.target if ep and scope is None else scope
+            path = canonical(scope)
+            if not ep or not path or path[0] != ep.root or not self.live(self.now(), expiry):
                 raise ValueError("invalid grant")
-            return self.issue("lease", holder, tool, ep.target, expiry)
+            return self.issue("lease", holder, tool, scope, expiry)
 
-    def delegate(self, p, token, dst, expiry):
+    def delegate(self, p, token, dst, expiry, scope=None):
+        """A clean, non-reader holder hands on the same endpoint with a narrower scope and life."""
         self.check_actor(p)
         self.check_actor(dst)
         with self.tx():
             lease = self.decode(token, "lease")
             stamp = self.now()
+            scope = lease["target"] if lease and scope is None else scope
             if (not lease or lease["holder"] != p or not self.live(stamp, expiry)
+                    or p in self.readers or dst in self.readers
+                    or not in_scope(lease["tool"], canonical(lease["target"]), canonical(scope))
                     or expiry > lease["expiry"] or not can_delegate(self.node("agent", p)["label"])):
                 self.audit("deny-delegation", p)
                 return None
-            return self.issue("lease", dst, lease["tool"], lease["target"], expiry, lease["id"], issuer=p)
+            return self.issue("lease", dst, lease["tool"], scope, expiry, lease["id"], issuer=p)
 
     def action_tag(self, action):
         return self.mac("action", action.tool, action.target, self.bindings[action.tool], action.body.hex())
@@ -472,13 +595,84 @@ class Broker:
         self.check_actor(p)
         with self.tx():
             lease = self.decode(lease_token, "lease")
-            if (not can_endorse(self.node("agent", p)["label"])
+            if (not can_endorse(self.node("agent", p)["label"]) or p in self.readers
                     or not lease or lease["holder"] != p or type(action) is not Action or not action.valid()
-                    or action.tool not in self.bindings
-                    or (lease["tool"], lease["target"]) != (action.tool, action.target)
+                    or action.tool not in self.bindings or not role_ok(False, action.tool)
+                    or lease["tool"] != action.tool
+                    or not in_scope(action.tool, canonical(lease["target"]), canonical(action.target))
                     or not self.live(self.now(), expiry) or expiry > lease["expiry"]):
                 raise ValueError("invalid endorsement")
             return self.issue("gate", p, action.tool, action.target, expiry, lease["id"], self.action_tag(action))
+
+    def commit_plan(self, p, reader, options):
+        """Host-mediated. A clean planner fixes the only answers its quarantined reader can give.
+        A reader has at most one pending plan, so an answer can belong to one plan only."""
+        self.check_actor(p)
+        self.check_actor(reader)
+        with self.tx():
+            pending = self.db.execute(
+                "SELECT 1 FROM plans WHERE reader=? AND id NOT IN (SELECT id FROM choices)",
+                (reader,)).fetchone()
+            if (p in self.readers or reader not in self.readers or pending
+                    or self.node("agent", p)["label"] != Label.CLEAN
+                    or type(options) not in (list, tuple) or not 0 < len(options) <= MAX_OPTIONS
+                    or any(type(o) is not bytes or not 0 < len(o) <= MAX_OPTION for o in options)):
+                self.audit("deny-commit", p)
+                return None
+            serial = secrets.token_hex(16)
+            packed = encoded([o.hex() for o in options]).decode("ascii")
+            self.db.execute("INSERT INTO plans VALUES (?,?,?,?,?)",
+                            (serial, p, reader, packed, self._plan_tag(serial, p, reader, packed)))
+            # The reader must answer after this commit (Lean `commit` clears the answer slot).
+            self.mark("answer", reader, Label.CLEAN, b"")
+            self.audit("commit", p, serial)
+            return serial
+
+    def extract(self, reader, plan):
+        """Host-mediated. Release one index, once, if the reader's bytes equal a committed option."""
+        self.check_actor(reader)
+        with self.tx():
+            row = self.db.execute("SELECT * FROM plans WHERE id=?", (plan,)).fetchone() \
+                if type(plan) is str else None
+            label = self.node("agent", reader)["label"]
+            answer = self.node("answer", reader)
+            value = answer["value"] if answer is not None else b""
+            done = row and self.db.execute("SELECT 1 FROM choices WHERE id=?", (plan,)).fetchone()
+            ok = (row and row["reader"] == reader and reader in self.readers and not done
+                  and can_extract(label))
+            wanted = value.hex()
+            idx = next((i for i, o in enumerate(json.loads(row["options"])) if o == wanted),
+                       None) if ok else None
+            if idx is None:
+                self.audit("deny-extract", reader)
+                return None
+            self.db.execute("INSERT INTO choices VALUES (?,?,?)",
+                            (plan, idx, self._choice_tag(plan, idx)))
+            self.mark("answer", reader, Label.CLEAN, b"")  # one answer, one plan
+            self.audit("extract", reader, encoded([plan, idx]).decode("ascii"))
+            return idx
+
+    def view(self, p, kind="agent", name=None):
+        """Mediated read channel. Label first, then bytes; never secret or unknown bytes."""
+        self.check_actor(p)
+        with self.tx():
+            name = p if kind == "agent" and name is None else name
+            row = None
+            if kind == "agent" and name == p:
+                row = self.node("agent", p)
+            elif kind in STORES and type(name) is str and re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", name):
+                row = self.node(kind, name)
+            else:
+                self.audit("deny-view", p)
+                return None
+            label, value = (row["label"], row["value"]) if row is not None else (Label.UNKNOWN, b"")
+            if not can_view(label):
+                self.audit("deny-view", p)
+                return None
+            # Join the label only: the worker's own captured bytes stay as they were (Lean `view`).
+            self.mark("agent", p, label, self.node("agent", p)["value"])
+            self.audit("view", p, encoded([kind, name]).decode("ascii"))
+            return value
 
     def deny(self, p):
         self.check_actor(p)
@@ -499,22 +693,26 @@ class Broker:
                 if type(action) is not Action or not action.valid() or action.tool not in self.handlers:
                     self.audit("deny", p)
                     return False
+                path = canonical(action.target)
                 lease = self.decode(lease_token, "lease")
                 lease_ok = bool(lease and lease["holder"] == p and lease["tool"] == action.tool
-                                and lease["target"] == action.target and stamp < lease["expiry"])
+                                and in_scope(action.tool, canonical(lease["target"]), path)
+                                and stamp < lease["expiry"])
                 gate = self.decode(gate_token, "gate") if gate_token is not None else None
                 gate_ok = None if gate_token is None else bool(
                     gate and lease_ok and gate["holder"] == p and gate["parent"] == lease["id"]
                     and stamp < gate["expiry"] and gate["action_tag"] == self.action_tag(action)
                     and not self.db.execute("SELECT 1 FROM spent WHERE id=?", (gate["id"],)).fetchone())
-                if not permits(label, action.tool, lease_ok, gate_ok):
+                if (not role_ok(p in self.readers, action.tool)
+                        or not permits(label, action.tool, lease_ok, gate_ok)):
                     self.audit("deny", p)
                     return False
                 if gate:
                     self.db.execute("INSERT INTO spent VALUES (?,?)",
                                     (gate["id"], self._spent_tag(gate["id"])))
                 ep = CATALOG[action.tool]
-                self.mark("agent", p, ep.result, b"")
+                # A quarantined model call keeps the reader's input bytes; others clear them.
+                self.mark("agent", p, ep.result, value if action.tool == "quarantine.prompt" else b"")
                 ref = encoded([lease["id"], gate["id"] if gate else "", action.tool, action.target,
                                self.action_tag(action), secrets.token_hex(8)]).decode("ascii")
                 self.audit("reserve", p, ref)
@@ -523,7 +721,8 @@ class Broker:
                 self.busy = True
                 try:
                     try:
-                        result = self.handlers[action.tool](action.body)
+                        # The handler gets the canonical path below the endpoint root.
+                        result = self.handlers[action.tool](action.body, path[1:])
                         success = type(result) is bytes and len(result) <= MAX
                     except Exception:
                         result, success = b"", False
@@ -533,7 +732,14 @@ class Broker:
                     # Only endpoints explicitly declared to return data may pass non-empty bytes.
                     if success and not ep.returns and result:
                         success = False
-                    self.mark("agent", p, ep.result if success else Label.UNKNOWN, result if success else b"")
+                    if success and action.tool == "quarantine.prompt":
+                        # The answer goes only to the answer slot; the reader keeps its input
+                        # bytes and takes the result label (Lean `Step.answer`).
+                        self.mark("agent", p, ep.result, self.node("agent", p)["value"])
+                        self.mark("answer", p, ep.result, result)
+                    else:
+                        self.mark("agent", p, ep.result if success else Label.UNKNOWN,
+                                  result if success else b"")
                     self.audit("returned", p, ref)
             except BaseException:
                 self.busy = False

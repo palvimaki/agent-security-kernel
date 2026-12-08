@@ -623,8 +623,8 @@ class Broker:
             packed = encoded([o.hex() for o in options]).decode("ascii")
             self.db.execute("INSERT INTO plans VALUES (?,?,?,?,?)",
                             (serial, p, reader, packed, self._plan_tag(serial, p, reader, packed)))
-            # The reader must answer after this commit (Lean `commit` clears the slot).
-            self.mark("agent", reader, Label.CLEAN, b"")
+            # The reader must answer after this commit (Lean `commit` clears the answer slot).
+            self.mark("answer", reader, Label.CLEAN, b"")
             self.audit("commit", p, serial)
             return serial
 
@@ -634,7 +634,9 @@ class Broker:
         with self.tx():
             row = self.db.execute("SELECT * FROM plans WHERE id=?", (plan,)).fetchone() \
                 if type(plan) is str else None
-            label, value = self.node("agent", reader)
+            label = self.node("agent", reader)["label"]
+            answer = self.node("answer", reader)
+            value = answer["value"] if answer is not None else b""
             done = row and self.db.execute("SELECT 1 FROM choices WHERE id=?", (plan,)).fetchone()
             ok = (row and row["reader"] == reader and reader in self.readers and not done
                   and can_extract(label))
@@ -645,7 +647,7 @@ class Broker:
             idx = options.index(value.hex())
             self.db.execute("INSERT INTO choices VALUES (?,?,?)",
                             (plan, idx, self._choice_tag(plan, idx)))
-            self.mark("agent", reader, Label.CLEAN, b"")  # one answer, one plan
+            self.mark("answer", reader, Label.CLEAN, b"")  # one answer, one plan
             self.audit("extract", reader, encoded([plan, idx]).decode("ascii"))
             return idx
 
@@ -729,6 +731,9 @@ class Broker:
                     if success and not ep.returns and result:
                         success = False
                     self.mark("agent", p, ep.result if success else Label.UNKNOWN, result if success else b"")
+                    if success and action.tool == "quarantine.prompt":
+                        # The answer slot is separate from the reader's input (Lean `Step.answer`).
+                        self.mark("answer", p, ep.result, result)
                     self.audit("returned", p, ref)
             except BaseException:
                 self.busy = False

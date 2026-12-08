@@ -81,9 +81,9 @@ class Case:
 
     def __init__(self, build):
         self.path = build / "case.db"
-        self.calls, self.stamp = [], [100]
-        handlers = {t: (lambda body, path, t=t: self.calls.append((t, body, path)) or b"")
-                    for t in CATALOG}
+        self.calls, self.stamp, self.answer = [], [100], b""
+        handlers = {t: (lambda body, path, t=t: self.calls.append((t, body, path)) or
+                        (self.answer if t == "quarantine.prompt" else b"")) for t in CATALOG}
         bindings = {t: hashlib.sha256(t.encode()).hexdigest() for t in CATALOG}
         self.b = Broker(self.path, secrets.token_bytes(32), handlers, lambda: self.stamp[0],
                         bindings=bindings, readers=("reader-a",))
@@ -146,6 +146,8 @@ def replay_view(case, role, mask, chan):
         out = b.view(actor, "scratch", "rec")
     elif chan == "missing":
         out = b.view(actor, "scratch", "missing")
+    elif chan == "answer":
+        out = b.view(actor, "answer", "reader-a")
     else:
         case.label("worker-b", mask)
         out = b.view(actor, "agent", "worker-b")
@@ -156,11 +158,16 @@ def replay_view(case, role, mask, chan):
 def replay_extract(case, mask, answer, who, prior):
     b = case.b
     plan = b.commit_plan("worker-a", "reader-a", [b"a", b"b"])
+    lease = b.grant("reader-a", "quarantine.prompt", 200)
+    ask = Action("quarantine.prompt", "model/reader", b"q")
     if prior == "used":
-        b.observe("reader-a", "operator", b"a")
-        if b.extract("reader-a", plan) != 0:
+        case.answer = b"a"
+        if not b.invoke("reader-a", ask, lease) or b.extract("reader-a", plan) != 0:
             raise RuntimeError("Setup extract failed")
-    case.label("reader-a", mask, b"b" if answer == "match" else b"c")
+    case.answer = b"b" if answer == "match" else b"c"
+    if not b.invoke("reader-a", ask, lease):
+        raise RuntimeError("Setup answer failed")
+    case.label("reader-a", mask)
     out = b.extract("reader-a" if who == "reader" else "worker-a", plan)
     return "none" if out is None else str(out)
 
@@ -201,7 +208,7 @@ def conformance(build):
         positive[kind] = positive.get(kind, 0) + (decision not in ("false", "none")
                                                   and not decision.startswith("none|"))
     expected = {"invoke": 2 * 8 * len(CATALOG) * len(LEASE_MODES) * len(GATE_MODES),
-                "view": 64, "extract": 64, "commit": 128}
+                "view": 80, "extract": 64, "commit": 128}
     if counts != expected or any(not 0 < positive[k] < counts[k] for k in expected):
         raise RuntimeError("Registry, coverage or positive controls differ")
     total = sum(counts.values())

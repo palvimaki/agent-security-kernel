@@ -3,7 +3,7 @@ open Broker
 
 -- Emits every model decision that verify.py replays against a fresh real SQLite broker:
 --   invoke  2 roles x 8 labels x 10 endpoints x 6 lease/scope cases x 5 gate cases = 4,800
---   view    2 roles x 8 labels x 4 channels                                       =    64
+--   view    2 roles x 8 labels x 5 channels                                       =    80
 --   extract 8 labels x 2 answers x 2 callers x 2 histories                         =    64
 --   commit  2 roles x 8 labels x 4 option lists x 2 (no plan, one pending plan)    =   128
 
@@ -65,7 +65,8 @@ def main : IO Unit := do
           ("missing", .scratch "missing",
             fun c => if c = Channel.scratch "missing" then unk else clean),
           ("other", .agent (.worker 2),
-            fun c => if c = Channel.agent (.worker 2) then lab else clean)]
+            fun c => if c = Channel.agent (.worker 2) then lab else clean),
+          ("answer", .answer reader, fun c => if c = Channel.answer reader then lab else clean)]
       for (chan, ch, labels) in cases do
         let (s', out) := view (blank labels) actor ch
         let shown := match out with | some b => hex b | none => "none"
@@ -77,7 +78,7 @@ def main : IO Unit := do
           let pl : Plan := ⟨7, .worker 1, reader, [[97], [98]]⟩
           let s : State := {blank (fun c => if c = .agent reader then labelOf mask else clean) with
             plans := [pl], choices := choices,
-            values := fun c => if c = .agent reader then value else []}
+            values := fun c => if c = .answer reader then value else []}
           let shown := match extract s caller 7 with | some (_, i) => toString i | none => "none"
           IO.println s!"extract|{mask}|{answer}|{who}|{prior}|{shown}"
   for (role, actor) in roles do

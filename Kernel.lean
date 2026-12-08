@@ -8,6 +8,7 @@ inductive Principal where
 
 inductive Channel where | agent (p : Principal) | scratch (id : String)
   | memory (id : String) | summary (id : String) | message (id : String)
+  | answer (p : Principal)  -- a reader's answer slot, apart from its input
   deriving DecidableEq, Repr
 
 -- Product of three two-point lattices. Unknown provenance is sticky.
@@ -181,9 +182,10 @@ def stage (s : State) (p : Principal) (g : Presented) (t : Tool) : State :=
   {mark s (.agent p) (resultLabel t) with spent := match g with
     | .signed token => token.serial :: s.spent | _ => s.spent}
 
--- Clearing the reader's slot binds an answer to one plan: commit clears it, a release consumes it.
+-- Clearing the answer slot binds an answer to one plan: commit clears it, a release consumes it.
+-- The reader's input slot is untouched.
 def clearAnswer (s : State) (r : Principal) : Channel → List UInt8 :=
-  fun c => if c = .agent r then [] else s.values c
+  fun c => if c = .answer r then [] else s.values c
 
 -- A plan is pending until the broker records its one released answer.
 def pending (s : State) (r : Principal) : Bool :=
@@ -213,18 +215,19 @@ def extract (s : State) (r : Principal) (id : Nat) : Option (State × Nat) :=
   | some pl =>
     if pl.reader == r && s.readers r && !(s.labels (.agent r)).secret &&
        !(s.labels (.agent r)).unknown && !(s.choices.any fun c => c.1 == id) then
-      (firstIndex (s.values (.agent r)) pl.options).map
+      (firstIndex (s.values (.answer r)) pl.options).map
         fun i => ({s with choices := (id, i) :: s.choices, values := clearAnswer s r}, i)
     else none
 
--- The broker captures a reader's result bytes (for example a quarantined model answer).
-def capture (s : State) (r : Principal) (bytes : List UInt8) : State :=
-  {s with values := fun c => if c = .agent r then bytes else s.values c}
+-- The broker stores the result of an authorized quarantined model call in the answer slot.
+def setAnswer (s : State) (r : Principal) (bytes : List UInt8) : State :=
+  {s with values := fun c => if c = .answer r then bytes else s.values c}
 
 -- Mediated read channel. A worker sees bytes only through the broker, only from its own slot or
 -- a store record, never from a secret or unknown record, and takes the record's label first.
 def viewable (p : Principal) : Channel → Bool
   | .agent q => q == p
+  | .answer _ => false
   | _ => true
 
 def view (s : State) (p : Principal) (ch : Channel) : State × Option (List UInt8) :=
@@ -248,7 +251,9 @@ inductive Step : State → State → Prop where
       Step s {s with gates := g :: s.gates}
   | commit {s p pl s'} (ok : commit s p pl = some s') : Step s s'
   | extract {s r id s' i} (ok : extract s r id = some (s', i)) : Step s s'
-  | capture (s r bytes) : Step s (capture s r bytes)
+  | answer {s r a n l g} (ok : decideCall s r a n l g = true)
+      (tool : resolve a = some .quarantine) (bytes) :
+      Step s (setAnswer (stage s r g .quarantine) r bytes)
   | deny (s) : Step s s
 
 inductive Steps : State → State → Prop where
@@ -325,7 +330,7 @@ private theorem extractFrame {s r id s' i} (h : extract s r id = some (s', i)) :
     ∃ pl, s.plans.find? (·.id == id) = some pl ∧ pl.reader = r ∧ s.readers r = true ∧
       (s.labels (.agent r)).secret = false ∧ (s.labels (.agent r)).unknown = false ∧
       (s.choices.any fun c => c.1 == id) = false ∧
-      firstIndex (s.values (.agent r)) pl.options = some i ∧
+      firstIndex (s.values (.answer r)) pl.options = some i ∧
       s' = {s with choices := (id, i) :: s.choices, values := clearAnswer s r} := by
   unfold extract at h
   split at h
@@ -352,7 +357,7 @@ theorem stepMonotone {s s'} (h : Step s s') (ch) : Flows (s.labels ch) (s'.label
   | extract ok =>
     obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := extractFrame ok
     apply flows_refl
-  | capture => apply flows_refl
+  | answer => apply markMonotone
   | deny => apply flows_refl
 
 theorem multiHopConfinement {s a t b} (h : Path s a t b) : Flows (s.labels a) (t.labels b) := by
@@ -388,8 +393,9 @@ theorem causalSecretConfinement {s src u p} (path : Path s src u (.agent p))
 
 private theorem spentMonotone {s t} (h : Step s t) {i} (old : i ∈ s.spent) : i ∈ t.spent := by
   cases h with
-  | ingest | transfer | delegate | endorse | capture | deny => exact old
+  | ingest | transfer | delegate | endorse | deny => exact old
   | @invoke s p a n l g t ok tool => cases g <;> simp_all [stage, mark]
+  | @answer s r a n l g ok tool bytes => cases g <;> simp_all [setAnswer, stage, mark]
   | commit ok =>
     obtain ⟨rfl, _⟩ := commitFrame ok
     exact old
@@ -440,7 +446,7 @@ theorem delegatedAuthorityAttenuation {roots s₀ s}
   | refl => exact hinit
   | next _ st ih =>
     cases st with
-    | ingest | transfer | invoke | endorse | capture | deny => exact ih
+    | ingest | transfer | invoke | endorse | answer | deny => exact ih
     | commit ok =>
       obtain ⟨rfl, _⟩ := commitFrame ok
       exact ih
@@ -557,7 +563,7 @@ theorem freshAnswerRequired {s p pl s₁} (hc : commit s p pl = some s₁) (r) :
 private theorem stepKeepsPlan {s t} (h : Step s t) {id pl}
     (hf : s.plans.find? (·.id == id) = some pl) : t.plans.find? (·.id == id) = some pl := by
   cases h with
-  | ingest | transfer | delegate | endorse | capture | deny => exact hf
+  | ingest | transfer | delegate | endorse | answer | deny => exact hf
   | invoke => exact hf
   | extract ok =>
     obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := extractFrame ok
@@ -583,7 +589,7 @@ private theorem stepsKeepPlan {s t} (path : Steps s t) {id pl}
 
 theorem extractBounded {s r id s' i} (h : extract s r id = some (s', i)) :
     ∃ pl ∈ s.plans, pl.id = id ∧ pl.reader = r ∧
-      ∃ hi : i < pl.options.length, pl.options[i] = s.values (.agent r) := by
+      ∃ hi : i < pl.options.length, pl.options[i] = s.values (.answer r) := by
   obtain ⟨pl, hfind, hreader, _, _, _, _, hidx, _⟩ := extractFrame h
   have hmem := List.mem_of_find?_eq_some hfind
   have hid := List.find?_some hfind
@@ -592,7 +598,7 @@ theorem extractBounded {s r id s' i} (h : extract s r id = some (s', i)) :
 
 theorem extractPreservesAuthority {s r id s' i} (h : extract s r id = some (s', i)) :
     s'.labels = s.labels ∧ s'.leases = s.leases ∧ s'.gates = s.gates ∧ s'.spent = s.spent ∧
-      s'.plans = s.plans ∧ s'.values (.agent r) = [] := by
+      s'.plans = s.plans ∧ s'.values (.answer r) = [] := by
   obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := extractFrame h
   exact ⟨rfl, rfl, rfl, rfl, rfl, by simp [clearAnswer]⟩
 
@@ -619,7 +625,7 @@ theorem extractOnce {s r id s' i} (h : extract s r id = some (s', i)) (r') :
 theorem dualLLMPlannerClean {s p pl s₁ s₂ r s₃ i} (hc : commit s p pl = some s₁)
     (path : Steps s₁ s₂) (hx : extract s₂ r pl.id = some (s₃, i)) :
     s.labels (.agent p) = clean ∧ s₃.labels = s₂.labels ∧ pl.reader = r ∧
-      ∃ hi : i < pl.options.length, pl.options[i] = s₂.values (.agent r) := by
+      ∃ hi : i < pl.options.length, pl.options[i] = s₂.values (.answer r) := by
   obtain ⟨rfl, hclean, _⟩ := commitFrame hc
   have hf : (pl :: s.plans).find? (·.id == pl.id) = some pl := by simp
   have hkeep := stepsKeepPlan path hf
@@ -644,23 +650,29 @@ private theorem firstIndex_complete {α : Type} [DecidableEq α] {x : α} :
       obtain ⟨i, hi⟩ := firstIndex_complete hmem
       exact ⟨i + 1, by simp [hi]⟩
 
--- The split is usable: after a commit, the reader answers with any committed option and the
--- broker releases that option's index for the same plan.
-theorem commitAnswerRelease {s p pl s₁ o} (hc : commit s p pl = some s₁) (ho : o ∈ pl.options)
-    (hs : (s.labels (.agent pl.reader)).secret = false)
-    (hu : (s.labels (.agent pl.reader)).unknown = false) :
-    Steps s₁ (capture s₁ pl.reader o) ∧
-      ∃ s₂ i, extract (capture s₁ pl.reader o) pl.reader pl.id = some (s₂, i) ∧
-        pl.options[i]? = some o := by
+private theorem decideClean {s p a n l g} (h : decideCall s p a n l g = true) :
+    (s.labels (.agent p)).secret = false ∧ (s.labels (.agent p)).unknown = false := by
+  cases ht : resolve a <;> cases l <;> simp_all [decideCall, policy]
+
+-- The split is usable: after a commit, one authorized quarantined model call that returns a
+-- committed option lets the broker release that option's index for the same plan.
+theorem commitAnswerRelease {s p pl s₁ a n l g o} (hc : commit s p pl = some s₁)
+    (call : decideCall s₁ pl.reader a n l g = true) (tool : resolve a = some .quarantine)
+    (ho : o ∈ pl.options) :
+    Step s₁ (setAnswer (stage s₁ pl.reader g .quarantine) pl.reader o) ∧
+      ∃ s₂ i, extract (setAnswer (stage s₁ pl.reader g .quarantine) pl.reader o) pl.reader pl.id =
+        some (s₂, i) ∧ pl.options[i]? = some o := by
+  refine ⟨.answer call tool o, ?_⟩
+  obtain ⟨hs, hu⟩ := decideClean call
   obtain ⟨rfl, _, _, _, _, _, hrd, hch⟩ := commitFrame hc
-  refine ⟨.next (.refl _) (.capture _ _ _), ?_⟩
+  simp only at hs hu
   obtain ⟨i, hi⟩ := firstIndex_complete ho
   obtain ⟨hlt, hget⟩ := firstIndex_spec hi
-  let s₁ : State := {s with plans := pl :: s.plans, values := clearAnswer s pl.reader}
-  let c := capture s₁ pl.reader o
-  let s₂ : State := {c with choices := (pl.id, i) :: s.choices, values := clearAnswer c pl.reader}
+  let c := setAnswer (stage {s with plans := pl :: s.plans, values := clearAnswer s pl.reader}
+    pl.reader g .quarantine) pl.reader o
+  let s₂ : State := {c with choices := (pl.id, i) :: c.choices, values := clearAnswer c pl.reader}
   refine ⟨s₂, i, ?_, by simp [hlt, hget]⟩
-  simp [s₂, c, s₁, extract, capture, hrd, hs, hu, hch, hi]
+  cases g <;> simp [s₂, c, extract, setAnswer, stage, mark, join, resultLabel, hrd, hs, hu, hch, hi]
 
 -- Stage 2 mediated read theorems.
 
